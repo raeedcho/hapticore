@@ -100,6 +100,7 @@ class TestLogTrialConditionInclusion:
         task = MinimalTask()
         task.current_condition = {"target_id": 3, "position": [0.08, 0]}
         task.trial_number = 5
+        task.params = {"hold_time": 0.5}
 
         # Wire minimal event_bus and trial_manager mocks
         captured: list[Any] = []

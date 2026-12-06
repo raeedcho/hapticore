@@ -55,26 +55,26 @@ jobs:
         run: pixi run mock-cpp-build
 
       # Pitt's managed settings require Claude Code's Bash sandbox, which needs
-      # bubblewrap and socat on Linux, plus (on Ubuntu 24.04+) an AppArmor
-      # profile letting bwrap create user namespaces. Keep in sync with
-      # claude-review.yml. Don't add the optional seccomp filter
-      # (@anthropic-ai/sandbox-runtime): it blocks Unix domain sockets, which
-      # the ZeroMQ IPC tests and the X server use. Repo-specific sandbox
-      # allowances live in .claude/settings.json.
+      # bubblewrap and socat on Linux. Keep in sync with claude-review.yml.
+      # Repo-specific sandbox allowances live in .claude/settings.json.
       - name: Install Claude Code sandbox dependencies
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap socat
+
+      # allowAllUnixSockets (in the action's settings below) lets sandboxed
+      # commands reach any Unix socket on the runner. Docker's socket is
+      # root-equivalent and this job doesn't use Docker, so stop it, then fail
+      # the job if the socket still answers. The check tests the outcome rather
+      # than systemctl's exit code: stopping a unit that doesn't exist fails
+      # harmlessly, and a stop that leaves socket activation running would
+      # "succeed" while Docker stays reachable.
+      - name: Stop Docker (required before allowAllUnixSockets)
         run: |
-          sudo apt-get update && sudo apt-get install -y bubblewrap socat
-          if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null)" = "1" ]; then
-            printf '%s\n' \
-              'abi <abi/4.0>,' \
-              'include <tunables/global>' \
-              '' \
-              'profile bwrap /usr/bin/bwrap flags=(unconfined) {' \
-              '  userns,' \
-              '  include if exists <local/bwrap>' \
-              '}' | sudo tee /etc/apparmor.d/bwrap > /dev/null
-            sudo systemctl reload apparmor
+          sudo systemctl stop docker.socket docker.service || true
+          if curl --silent --max-time 5 --unix-socket /var/run/docker.sock http://localhost/_ping > /dev/null 2>&1; then
+            echo "::error::Docker still answers on /var/run/docker.sock; refusing to start Claude with allowAllUnixSockets."
+            exit 1
           fi
+          echo "Docker socket is not reachable."
 
       - uses: anthropics/claude-code-action@v1
         with:
@@ -90,3 +90,24 @@ jobs:
             --model sonnet
             --advisor opus
             --allowedTools "Bash(pixi run *),Bash(QT_QPA_PLATFORM=offscreen xvfb-run *),Bash(xvfb-run *),Bash(gh pr create *),Bash(gh pr list *),Bash(gh pr view *)"
+          # Two reasons for allowAllUnixSockets. First, the ZeroMQ IPC tests and
+          # the X server need Unix sockets, which Claude Code's built-in seccomp
+          # filter otherwise blocks. Second, applying that filter needs a nested
+          # user namespace, which Ubuntu 26.04's bwrap-userns-restrict AppArmor
+          # profile denies, so every sandboxed command fails
+          # (anthropics/claude-code#101946). Filesystem and network isolation
+          # stay on. Passed here so it lands in user-level settings.
+          #
+          # The action commits and pushes through its own scripts, so the repo's
+          # "git push *" exclusion doesn't match. The push needs GitHub's network,
+          # which the sandbox blocks in an unattended run, so exclude that one
+          # script. Update the path if you move off @v1.
+          settings: |
+            {
+              "sandbox": {
+                "network": {"allowAllUnixSockets": true},
+                "excludedCommands": [
+                  "/home/runner/work/_actions/anthropics/claude-code-action/v1/scripts/git-push.sh *"
+                ]
+              }
+            }

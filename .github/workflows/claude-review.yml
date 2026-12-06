@@ -39,23 +39,10 @@ jobs:
         with:
           fetch-depth: 1
 
-      # Pitt's managed settings require Claude Code's Bash sandbox, which needs
-      # bubblewrap and socat on Linux, plus (on Ubuntu 24.04+) an AppArmor
-      # profile letting bwrap create user namespaces. Keep in sync with claude.yml.
+      # Pitt's managed settings require Claude Code's Bash sandbox to start,
+      # which needs bubblewrap and socat on Linux. Keep in sync with claude.yml.
       - name: Install Claude Code sandbox dependencies
-        run: |
-          sudo apt-get update && sudo apt-get install -y bubblewrap socat
-          if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null)" = "1" ]; then
-            printf '%s\n' \
-              'abi <abi/4.0>,' \
-              'include <tunables/global>' \
-              '' \
-              'profile bwrap /usr/bin/bwrap flags=(unconfined) {' \
-              '  userns,' \
-              '  include if exists <local/bwrap>' \
-              '}' | sudo tee /etc/apparmor.d/bwrap > /dev/null
-            sudo systemctl reload apparmor
-          fi
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap socat
 
       - uses: anthropics/claude-code-action@v1
         with:
@@ -69,3 +56,27 @@ jobs:
             --model sonnet
             --advisor opus
             --allowedTools "mcp__github_inline_comment__create_inline_comment"
+          # The plugin's command definition allows these gh calls (gh issue view,
+          # gh issue list, gh search, and gh pr comment/diff/view/list). They need
+          # GitHub's network, which the sandbox blocks in an unattended run, and on
+          # Ubuntu 26.04 any sandboxed command fails at the seccomp step
+          # (anthropics/claude-code#101946). Running them outside the sandbox fixes
+          # both. The plugin allows no other shell commands, so nothing here runs
+          # sandboxed. This workflow therefore keeps Unix-socket isolation: no
+          # allowAllUnixSockets, and no Docker shutdown needed. If the plugin's
+          # allowed-tools ever gains a command that isn't listed here, that command
+          # will fail on 26.04 until it's added.
+          settings: |
+            {
+              "sandbox": {
+                "excludedCommands": [
+                  "gh issue view *",
+                  "gh issue list *",
+                  "gh search *",
+                  "gh pr comment *",
+                  "gh pr diff *",
+                  "gh pr view *",
+                  "gh pr list *"
+                ]
+              }
+            }

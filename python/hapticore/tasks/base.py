@@ -144,6 +144,7 @@ class BaseTask(ABC):
             block_number=self.trial_manager.current_block,
             outcome=outcome,
             condition=dict(self.current_condition),
+            params=dict(self.params),
             extra_data=dict(extra_data) if extra_data else {},
         )
         self.event_bus.publish(TOPIC_EVENT, serialize(result))

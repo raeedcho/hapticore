@@ -29,15 +29,17 @@ _JSON_COMPACT_SEPARATORS = (",", ":")
 
 class DataLoggerProcess(multiprocessing.Process):
     """Subprocess writing behavioral events, haptic state, session
-    notes, and trial results to disk.
+    notes, trial results, and parameter changes to disk.
 
     Subscribes to two ZMQ streams:
     - event_pub_address / TOPIC_EVENT: StateTransition, TrialEvent,
       ParamUpdate, TrialResult, and SessionNote messages.
-      StateTransition, TrialEvent, and ParamUpdate are appended to a
-      TSV events file. SessionNote messages are routed to a separate
-      notes TSV file. TrialResult messages are routed to a separate
-      trials TSV file.
+      StateTransition and TrialEvent are appended to a TSV events
+      file. SessionNote messages are routed to a separate notes TSV
+      file. TrialResult messages are routed to a separate trials TSV
+      file. ParamUpdate messages are routed to a separate params TSV
+      file. ``ParamUpdate.trial_number`` is the first trial that uses
+      the new value.
     - haptic_state_address / TOPIC_STATE: HapticState messages →
       appended as float64 binary to a .bin file.
 
@@ -52,7 +54,11 @@ class DataLoggerProcess(multiprocessing.Process):
     File layout (under session_dir/behavior/):
     - {session_id}_events.tsv: tab-separated behavioral events
     - {session_id}_notes.tsv: tab-separated experimenter notes
-    - {session_id}_trials.tsv: tab-separated trial log
+    - {session_id}_trials.tsv: tab-separated trial log, including the
+      parameter values each trial used
+    - {session_id}_params.tsv: tab-separated log of applied parameter
+      changes (when configured values changed; per-trial values are
+      in trials.tsv)
     - {session_id}_haptic.bin: flat little-endian float64 binary
     - {session_id}_haptic.json: sidecar describing columns, dtype,
       sample count
@@ -90,6 +96,7 @@ class DataLoggerProcess(multiprocessing.Process):
         haptic_sidecar_path = behavior_dir / f"{self._session_id}_haptic.json"
         notes_path = behavior_dir / f"{self._session_id}_notes.tsv"
         trials_path = behavior_dir / f"{self._session_id}_trials.tsv"
+        params_path = behavior_dir / f"{self._session_id}_params.tsv"
 
         # ZMQ setup: two SUB sockets
         ctx = zmq.Context()
@@ -121,6 +128,7 @@ class DataLoggerProcess(multiprocessing.Process):
         haptic_file: BinaryIO | None = None
         notes_file: TextIO | None = None
         trials_file: TextIO | None = None
+        params_file: TextIO | None = None
         haptic_sample_count = 0
         last_error_log_time = 0.0
 
@@ -142,6 +150,7 @@ class DataLoggerProcess(multiprocessing.Process):
                             )
                             notes_file = self._open_notes_file(notes_path)
                             trials_file = self._open_trials_file(trials_path)
+                            params_file = self._open_params_file(params_path)
                             recording = True
                             haptic_sample_count = 0
                             logger.info("DataLogger: recording started")
@@ -153,10 +162,14 @@ class DataLoggerProcess(multiprocessing.Process):
                             if trials_file is not None:
                                 trials_file.flush()
                                 trials_file.close()
+                            if params_file is not None:
+                                params_file.flush()
+                                params_file.close()
                             events_file = None
                             haptic_file = None
                             notes_file = None
                             trials_file = None
+                            params_file = None
                             self._write_haptic_sidecar(
                                 haptic_sidecar_path, haptic_sample_count,
                             )
@@ -176,6 +189,10 @@ class DataLoggerProcess(multiprocessing.Process):
                                 line = self._format_trial_result(msg)
                                 if line is not None:
                                     trials_file.write(line)
+                            elif msg_type == "ParamUpdate" and params_file is not None:
+                                line = self._format_param_update(msg)
+                                if line is not None:
+                                    params_file.write(line)
                             else:
                                 line = self._format_event(msg)
                                 if line is not None:
@@ -208,6 +225,9 @@ class DataLoggerProcess(multiprocessing.Process):
                 if trials_file is not None:
                     trials_file.flush()
                     trials_file.close()
+                if params_file is not None:
+                    params_file.flush()
+                    params_file.close()
                 self._write_haptic_sidecar(
                     haptic_sidecar_path, haptic_sample_count,
                 )
@@ -274,6 +294,37 @@ class DataLoggerProcess(multiprocessing.Process):
             return None
 
     @staticmethod
+    def _open_params_file(params_path: Path) -> TextIO:
+        """Open the params TSV file for writing.
+
+        Writes the TSV header line on open.
+        """
+        params_file: TextIO = params_path.open("w", newline="")
+        params_file.write("timestamp_s\ttrial_number\tparam\told_value\tnew_value\n")
+        return params_file
+
+    @staticmethod
+    def _format_param_update(msg: dict[str, Any]) -> str | None:
+        """Format a ParamUpdate message dict as a TSV line.
+
+        Returns None if required fields are missing.
+
+        Columns: timestamp_s, trial_number, param, old_value (JSON),
+        new_value (JSON). trial_number is the first trial that uses the
+        new value. JSON escapes tabs and newlines, so values stay on one row.
+        """
+        try:
+            old_value = json.dumps(msg["old_value"], separators=_JSON_COMPACT_SEPARATORS)
+            new_value = json.dumps(msg["new_value"], separators=_JSON_COMPACT_SEPARATORS)
+            param = str(msg["param"]).replace("\t", " ").replace("\r", " ").replace("\n", " ")
+            return (
+                f"{msg['timestamp']}\t{msg['trial_number']}\t"
+                f"{param}\t{old_value}\t{new_value}\n"
+            )
+        except (KeyError, TypeError):
+            return None
+
+    @staticmethod
     def _open_trials_file(trials_path: Path) -> TextIO:
         """Open the trials TSV file for writing.
 
@@ -282,7 +333,7 @@ class DataLoggerProcess(multiprocessing.Process):
         trials_file: TextIO = trials_path.open("w", newline="")
         trials_file.write(
             "timestamp_s\ttrial_number\tblock_number\t"
-            "outcome\tcondition\textra_data\n"
+            "outcome\tcondition\tparams\textra_data\n"
         )
         return trials_file
 
@@ -293,17 +344,18 @@ class DataLoggerProcess(multiprocessing.Process):
         Returns None if required fields are missing.
 
         Columns: timestamp_s, trial_number, block_number, outcome,
-        condition (JSON), extra_data (JSON)
+        condition (JSON), params (JSON), extra_data (JSON)
         """
         try:
             condition = json.dumps(msg["condition"], separators=_JSON_COMPACT_SEPARATORS)
+            params = json.dumps(msg["params"], separators=_JSON_COMPACT_SEPARATORS)
             extra_data = json.dumps(
                 msg.get("extra_data", {}), separators=_JSON_COMPACT_SEPARATORS,
             )
             return (
                 f"{msg['timestamp']}\t{msg['trial_number']}\t"
                 f"{msg['block_number']}\t{msg['outcome']}\t"
-                f"{condition}\t{extra_data}\n"
+                f"{condition}\t{params}\t{extra_data}\n"
             )
         except (KeyError, TypeError):
             return None
@@ -317,8 +369,6 @@ class DataLoggerProcess(multiprocessing.Process):
         Columns: timestamp_s, trial_number, msg_type, name, event_code
         - StateTransition: msg_type="state", name=new_state, event_code=<int>
         - TrialEvent: msg_type="event", name=event_name, event_code=<int>
-        - ParamUpdate: msg_type="param", name=param_name,
-          event_code="old_value->new_value"
         """
         msg_type = msg.get("__msg_type__")
         if msg_type == "StateTransition":
@@ -330,11 +380,6 @@ class DataLoggerProcess(multiprocessing.Process):
             return (
                 f"{msg['timestamp']}\t{msg['trial_number']}\t"
                 f"event\t{msg['event_name']}\t{msg['event_code']}\n"
-            )
-        if msg_type == "ParamUpdate":
-            return (
-                f"{msg['timestamp']}\t{msg['trial_number']}\t"
-                f"param\t{msg['param']}\t{msg['old_value']}->{msg['new_value']}\n"
             )
         return None
 

@@ -12,10 +12,6 @@ cd "$CLAUDE_PROJECT_DIR"
 export CPM_SOURCE_CACHE="${CPM_SOURCE_CACHE:-/opt/cpm-cache}"
 export UV_NATIVE_TLS="${UV_NATIVE_TLS:-1}"
 
-pixi install --locked
-pixi run install-psychopy
-pixi run mock-cpp-build      # integration tests skip, not fail, without it
-
 # allowAllUnixSockets (set by the environment's setup script) lets sandboxed
 # commands reach any Unix socket on the VM, and Docker's is root-equivalent.
 # hapticore doesn't use Docker, so stop the daemon if the image started one.
@@ -29,5 +25,9 @@ if pgrep -x dockerd > /dev/null 2>&1; then
     exit 1
   fi
 fi
+
+pixi install --locked
+pixi run install-psychopy
+pixi run mock-cpp-build      # integration tests skip, not fail, without it
 
 echo "hapticore cloud setup complete."

@@ -17,11 +17,16 @@ export UV_NATIVE_TLS="${UV_NATIVE_TLS:-1}"
 # hapticore doesn't use Docker, so stop the daemon if the image started one.
 # A hook can't stop a session from starting, so if Docker survives, fail the
 # hook loudly; Claude and you both see this output.
-if pgrep -x dockerd > /dev/null 2>&1; then
-  service docker stop > /dev/null 2>&1 || pkill -x dockerd || true
+docker_answers() {
+  curl --silent --max-time 5 --unix-socket /var/run/docker.sock http://localhost/_ping > /dev/null 2>&1
+}
+if [ -S /var/run/docker.sock ] || pgrep -x dockerd > /dev/null 2>&1; then
+  # Stop socket activation too, or the next connection restarts the daemon.
+  systemctl stop docker.socket docker.service > /dev/null 2>&1 \
+    || service docker stop > /dev/null 2>&1 || pkill -x dockerd || true
   sleep 2
-  if pgrep -x dockerd > /dev/null 2>&1; then
-    echo "WARNING: dockerd is still running, so its socket is reachable from sandboxed commands. Don't use Docker in this session."
+  if docker_answers; then
+    echo "WARNING: Docker still answers on /var/run/docker.sock, so it is reachable from sandboxed commands. Don't use Docker in this session."
     exit 1
   fi
 fi

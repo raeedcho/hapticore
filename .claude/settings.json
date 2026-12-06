@@ -17,5 +17,19 @@
       "allowWrite": ["/tmp", "~/.psychopy3"]
     },
     "excludedCommands": ["git push *", "gh pr *"]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/cloud-session-setup.sh",
+            "timeout": 900
+          }
+        ]
+      }
+    ]
   }
 }

@@ -56,9 +56,15 @@ jobs:
 
       # Pitt's managed settings require Claude Code's Bash sandbox, which needs
       # bubblewrap and socat on Linux. Keep in sync with claude-review.yml.
-      # Repo-specific sandbox allowances live in .claude/settings.json.
+      # The sandbox is admin-required under that policy, so Claude Code ignores
+      # the sandbox allowances in the repo's .claude/settings.json. The ones
+      # that matter here are in the action's settings input below instead.
+      # On Linux an allowWrite entry for a missing path has no effect, so
+      # create PsychoPy's prefs directory first.
       - name: Install Claude Code sandbox dependencies
-        run: sudo apt-get update && sudo apt-get install -y bubblewrap socat
+        run: |
+          sudo apt-get update && sudo apt-get install -y bubblewrap socat
+          mkdir -p ~/.psychopy3
 
       # allowAllUnixSockets (in the action's settings below) lets sandboxed
       # commands reach any Unix socket on the runner. Docker's socket is
@@ -101,18 +107,28 @@ jobs:
           # user namespace, which Ubuntu 26.04's bwrap-userns-restrict AppArmor
           # profile denies, so every sandboxed command fails
           # (anthropics/claude-code#101946). Filesystem and network isolation
-          # stay on. Passed here so it lands in user-level settings.
+          # stay on.
           #
-          # `gh pr create` still runs in Bash and needs GitHub's network, so it
-          # runs outside the sandbox. The repo's .claude/settings.json excludes
-          # it too; listing it here keeps the workflow self-contained. The
-          # exclusion matches only a command that starts with `gh pr`, so a
-          # chained command such as `cd x && gh pr create` would still be
-          # sandboxed and refused.
+          # allowWrite: hapticore puts every ZeroMQ IPC socket in /tmp. That
+          # covers the Python defaults, make_ipc_address(), the C++ server, and
+          # its tests. The sandbox only lets commands write to the checkout and
+          # its own temp directory, so /tmp is read-only without this.
+          # ~/.psychopy3 is where PsychoPy writes its preferences.
+          #
+          # `gh pr create` runs in Bash and needs GitHub's network, so it runs
+          # outside the sandbox. The exclusion matches only a command that
+          # starts with `gh pr`, so a chained command such as
+          # `cd x && gh pr create` would still be sandboxed and refused.
+          #
+          # All of this must be passed here, not in the repo's
+          # .claude/settings.json. Under Pitt's admin-required sandbox, Claude
+          # Code ignores a repository's allowWrite and excludedCommands entries,
+          # but this input lands in user-level settings, which it honors.
           settings: |
             {
               "sandbox": {
                 "network": {"allowAllUnixSockets": true},
+                "filesystem": {"allowWrite": ["/tmp", "~/.psychopy3"]},
                 "excludedCommands": ["gh pr *"]
               }
             }

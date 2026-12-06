@@ -1,38 +1,54 @@
 #!/bin/bash
-# SessionStart hook for Claude Code cloud sessions, wired up in .claude/settings.json.
+# Per-session setup for Claude Code cloud sessions.
+#
+# AGENTS.md tells Claude to run this once at the start of a cloud session. The
+# SessionStart hook in .claude/settings.json can't do it under Pitt's policy,
+# which sets allowManagedHooksOnly; the hook stays for setups without that
+# policy. Running it twice is harmless.
 #
 # Every cloud session starts from a fresh clone, so this builds the project
-# environment from the caches that the cloud environment's setup script warmed.
-# Local sessions exit immediately, because your own environment is already set
-# up. Each step is a quick no-op when already done, so a resumed session pays
-# almost nothing.
-[ "${CLAUDE_CODE_REMOTE:-}" = "true" ] || exit 0
-set -euo pipefail
-cd "$CLAUDE_PROJECT_DIR"
+# environment from the caches the cloud environment's setup script warmed. Each
+# step is a quick no-op when already done. Outside a cloud session it exits
+# immediately, because your own environment is already set up.
+#
+# Full output goes to /tmp/hapticore-session-setup.log. Only a one-line result is
+# printed, so it doesn't fill Claude's context.
+log=/tmp/hapticore-session-setup.log
+echo "=== $(date -u +%Y-%m-%dT%H:%M:%SZ) started (CLAUDE_CODE_REMOTE=${CLAUDE_CODE_REMOTE:-unset})" >> "$log"
+
+if [ "${CLAUDE_CODE_REMOTE:-}" != "true" ] && [ -z "${CLAUDE_CODE_REMOTE_SESSION_ID:-}" ]; then
+  echo "not a cloud session; nothing to do" >> "$log"
+  echo "Not a cloud session; nothing to do."
+  exit 0
+fi
+
+# -E (errtrace) makes the ERR trap fire inside step(), where the commands run.
+set -Eeuo pipefail
+trap 'echo "hapticore cloud setup FAILED near line $LINENO; see $log"; exit 1' ERR
+cd "${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel)}"
 export CPM_SOURCE_CACHE="${CPM_SOURCE_CACHE:-/opt/cpm-cache}"
 export UV_NATIVE_TLS="${UV_NATIVE_TLS:-1}"
 
-# allowAllUnixSockets (set by the environment's setup script) lets sandboxed
-# commands reach any Unix socket on the VM, and Docker's is root-equivalent.
-# hapticore doesn't use Docker, so stop the daemon if the image started one.
-# A hook can't stop a session from starting, so if Docker survives, fail the
-# hook loudly; Claude and you both see this output.
-docker_answers() {
-  curl --silent --max-time 5 --unix-socket /var/run/docker.sock http://localhost/_ping > /dev/null 2>&1
-}
-if [ -S /var/run/docker.sock ] || pgrep -x dockerd > /dev/null 2>&1; then
-  # Stop socket activation too, or the next connection restarts the daemon.
-  systemctl stop docker.socket docker.service > /dev/null 2>&1 \
-    || service docker stop > /dev/null 2>&1 || pkill -x dockerd || true
-  sleep 2
-  if docker_answers; then
-    echo "WARNING: Docker still answers on /var/run/docker.sock, so it is reachable from sandboxed commands. Don't use Docker in this session."
+step() {
+  echo "--- $*" >> "$log"
+  if ! "$@" >> "$log" 2>&1; then
+    echo "hapticore cloud setup FAILED at \`$*\`; see $log"
     exit 1
   fi
+}
+
+# The environment's setup script disables Docker, because allowAllUnixSockets
+# would let sandboxed commands reach its root-equivalent socket. This script
+# runs inside the sandbox and can't stop a daemon, so refuse setup if reachable.
+if curl --silent --max-time 5 --unix-socket /var/run/docker.sock http://localhost/_ping > /dev/null 2>&1; then
+  echo "Docker answers on /var/run/docker.sock" >> "$log"
+  echo "hapticore cloud setup FAILED: Docker is reachable; disable it in the environment's setup script before continuing."
+  exit 1
 fi
 
-pixi install --locked
-pixi run install-psychopy
-pixi run mock-cpp-build      # integration tests skip, not fail, without it
+step pixi install --locked
+step pixi run install-psychopy
+step pixi run mock-cpp-build      # integration tests skip, not fail, without it
 
-echo "hapticore cloud setup complete."
+echo "=== setup complete" >> "$log"
+echo "hapticore cloud setup complete (log: $log)."

@@ -8,7 +8,7 @@ Unless the human explicitly asks in the current session, never run `pixi run tes
 
 ## Commands
 
-The environment is already set up: locally by the human, and in Copilot's cloud by `.github/workflows/copilot-setup-steps.yml`. Don't install or reinstall anything unless your task is a dependency change. If a tool or package is missing, say so rather than installing it. Run everything through `pixi run` (Python 3.11).
+The environment is already set up: locally by the human, in Copilot's cloud by .github/workflows/copilot-setup-steps.yml, and in the Claude GitHub Action by .github/workflows/claude.yml. A Claude Code cloud session (CLAUDE_CODE_REMOTE=true) is the exception: before anything else, run bash .claude/cloud-session-setup.sh once and report its one-line result. Otherwise, don't install or reinstall anything unless your task is a dependency change. If a tool or package is missing, say so rather than installing it. Run everything through pixi run (Python 3.11).
 
 | Check | Command |
 |---|---|

@@ -81,6 +81,11 @@ jobs:
           # From `claude setup-token`, run while signed in to the Pitt Research org,
           # so runs draw on that seat's monthly cap.
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Commit through GitHub's API (the action's file-ops MCP server) instead
+          # of `git push` in Bash. MCP servers run outside the Bash sandbox, whose
+          # network proxy refuses github.com under Pitt's policy. Commits also
+          # come out signed. Trade-off: no rebase or cherry-pick.
+          use_commit_signing: true
           # Don't pass github_token: PRs and commits made with GITHUB_TOKEN don't
           # trigger CI. The action authenticates gh with its app token instead.
           # Sonnet does the work; Opus advises on planning, recurring failures,
@@ -98,16 +103,16 @@ jobs:
           # (anthropics/claude-code#101946). Filesystem and network isolation
           # stay on. Passed here so it lands in user-level settings.
           #
-          # The action commits and pushes through its own scripts, so the repo's
-          # "git push *" exclusion doesn't match. The push needs GitHub's network,
-          # which the sandbox blocks in an unattended run, so exclude that one
-          # script. Update the path if you move off @v1.
+          # `gh pr create` still runs in Bash and needs GitHub's network, so it
+          # runs outside the sandbox. The repo's .claude/settings.json excludes
+          # it too; listing it here keeps the workflow self-contained. The
+          # exclusion matches only a command that starts with `gh pr`, so a
+          # chained command such as `cd x && gh pr create` would still be
+          # sandboxed and refused.
           settings: |
             {
               "sandbox": {
                 "network": {"allowAllUnixSockets": true},
-                "excludedCommands": [
-                  "/home/runner/work/_actions/anthropics/claude-code-action/v1/scripts/git-push.sh *"
-                ]
+                "excludedCommands": ["gh pr *"]
               }
             }

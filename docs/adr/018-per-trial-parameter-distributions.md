@@ -99,7 +99,13 @@ Type compatibility:
 
 - **`trials.tsv`.** `TrialResult` gains `params`: the trial's full resolved parameter values, constants and draws. `trials.tsv` gains a matching `params` JSON column between `condition` and `extra_data`.
 - **Configured values elsewhere.** Segment `active_params` and the `old_value`/`new_value` of a republished `ParamUpdate` hold *configured* values (a scalar or a spec dict), never a single trial's draw.
-- **`events.tsv`.** In `param` rows, both values are JSON-encoded.
+- **Configured-value history.** `config_snapshot` holds only the configuration at session start; a mid-session `ParamUpdate` never changes it. A segment's configured values are its `active_params` at segment start, updated in order by the rows of that segment's `params.tsv`. Those rows are written only while recording, so a change applied between segments first appears in the next segment's `active_params`.
+- **`params.tsv`.** Applied `ParamUpdate`s go to their own per-segment `params.tsv`, not `events.tsv`.
+  - Columns are `timestamp_s`, `trial_number`, `param`, `old_value`, and `new_value`.
+  - `trial_number` is the first trial that uses the new value.
+  - Both values are JSON-encoded, so each column parses with `json.loads` whether it holds a scalar or a spec.
+  - A segment with no changes has a header-only file. Rejected requests never reach the log.
+  - `events.tsv` keeps only state transitions and trial events, as ADR-016 describes.
 - **The logged values are authoritative.** They record what each trial used. The seed is for regenerating sequences and for debugging. Trials run before recording starts, such as GUI test trials, consume draws, so a recording's *k*-th draw can't be predicted from the seed alone.
 
 ## Rationale
@@ -108,7 +114,7 @@ Type compatibility:
 - Experiment design belongs in the recipes under `configs/experiments/`, and task code holds mechanics. Changing a hold range should not require a Python change.
 - A `default`-plus-`distribution` pair on `ParamSpec` would give two answers to what a parameter's value is.
 - A scalar default keeps "reset to default" trivial for the control center.
-- With distributions only in config, `config_snapshot` alone shows every distribution a session used.
+- No distribution ever lives only in task code, so every spec a session uses is in its data record. The specs in effect at session start are in `config_snapshot`. Later changes are in each segment's `active_params` and `params.tsv` (see Records).
 
 **Opt-in, with mandatory bounds.**
 - Per-parameter bounds cannot express the joint stability region of coupled physics parameters (ADR-010). Making a parameter randomizable is therefore a task-author decision, reviewed in code, rather than something any config file can do to any parameter.
@@ -133,6 +139,11 @@ Type compatibility:
 - Logging every parameter, not only the draws, makes each `trials.tsv` row self-describing, including the effect of mid-session changes. The cost is about 0.5 KB per trial for `CupTask`.
 - A JSON column matches `condition` and `extra_data`. BIDS or NWB conversion can expand it into per-parameter columns.
 
+**Parameter changes get their own file.**
+- Before this decision, `param` rows packed `old->new` into `events.tsv`'s `event_code` column, which otherwise holds integer codes. Every loader had to special-case those rows, and splitting on `->` is ambiguous when a value contains it.
+- Typed columns make the configured-value history loadable as-is for the trialframe loader and NWB conversion.
+- Notes and trial results already get their own files for the same reason.
+
 **`scale`, not `mean`, for the exponential.** A truncated exponential's realized mean is not its parameter, and the name `mean` invites exactly that mistake.
 
 **`choice` draws independently.** Balanced discrete levels already have a mechanism with block balancing: the conditions list. `choice` is for i.i.d. variation.
@@ -145,12 +156,17 @@ Type compatibility:
 
 - **Existing tasks gain variation through config alone.** Once their timing parameters opt in, `CenterOutTask` and `CupTask` vary trial to trial with no changes to task callbacks.
 - **Shared parameters get one draw.** `CenterOutTask` uses one `hold_time` for both of its holds, so both holds receive the same draw. Independent center and target holds require splitting the parameter.
-- **On-disk formats change.** `trials.tsv` gains a column, and `events.tsv` `param` rows switch to JSON values, so a string value now appears quoted.
+- **On-disk formats change.**
+  - `trials.tsv` gains a `params` column.
+  - Parameter changes move from `events.tsv` `param` rows to a new `params.tsv`. Its values are JSON, so a string value now appears quoted.
+  - `events.tsv` holds only state transitions and trial events, so its `event_code` column is always an integer.
 - **Mapping values are reserved.** Mapping-valued task parameters always denote distributions, so a dict-typed task parameter cannot be added.
-- **Layered configs interact with specs.** Config layers deep-merge mappings.
-  - An override that changes one key of a spec, such as only `high`, works.
-  - Switching a parameter's distribution type across layers fails at load, because the lower layer's keys remain.
-  - When overrides need a different type, define that parameter's distribution in only one layer.
+- **Specs merge across config layers key by key.** This is the same as any other mapping. Only the merged result is validated, against its final `type`.
+  - Changing one key, such as only `high`, keeps the rest of the lower layer's spec.
+  - Changing `type` works when every inherited key is valid for the new type, and the inherited values then apply silently. For example, `{type: truncated_normal, mean: 0.5, std: 0.1}` over a `uniform` spec keeps the uniform's `low` and `high`.
+  - Changing `type` fails at load when an inherited key isn't valid for the new type. For example, `mean` and `std` are left behind when a `truncated_normal` becomes `uniform`.
+  - A merged spec can also fail for other reasons: a lower layer's `weights` may no longer match an overridden `values`, or an overridden `high` may fall below an inherited `low`.
+  - A scalar and a spec replace each other outright; only spec over spec merges. An override that changes `type` should restate every key the new type uses. When a lower layer's keys are invalid for the new type, keep that layer's value scalar or set the spec in only one layer.
 - **`--fast` overrides distributions.** It replaces every `float` parameter with unit `s` by 0.001, distributions included. The `--fast` smoke run therefore does not exercise distributions, and their coverage comes from controller and integration tests.
 - **Draws are independent per trial.** The following are not supported:
   - stratified sampling within blocks;
@@ -159,4 +175,4 @@ Type compatibility:
 
   The per-trial resolution step in `TaskController` is the natural place to add any of them later.
 - **The control center must handle specs.** Its parameter panel (CC-C.4) must display configured specs, not just scalars. `ParamSpec.randomizable` and the bounds tell it which editor to show.
-- **Analysis reads `trials.tsv`.** Analysis code reads per-trial parameter values from the `trials.tsv` `params` column rather than replaying `events.tsv`.
+- **Analysis reads `trials.tsv`.** Analysis code reads per-trial parameter values from the `trials.tsv` `params` column. It uses `params.tsv` only for when and how configured values changed, never to reconstruct what a trial used.

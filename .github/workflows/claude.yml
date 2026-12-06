@@ -62,9 +62,19 @@ jobs:
 
       # allowAllUnixSockets (in the action's settings below) lets sandboxed
       # commands reach any Unix socket on the runner. Docker's socket is
-      # effectively root and this job doesn't use Docker, so close it first.
-      - name: Stop Docker
-        run: sudo systemctl stop docker.socket docker.service containerd.service || true
+      # root-equivalent and this job doesn't use Docker, so stop it, then fail
+      # the job if the socket still answers. The check tests the outcome rather
+      # than systemctl's exit code: stopping a unit that doesn't exist fails
+      # harmlessly, and a stop that leaves socket activation running would
+      # "succeed" while Docker stays reachable.
+      - name: Stop Docker (required before allowAllUnixSockets)
+        run: |
+          sudo systemctl stop docker.socket docker.service || true
+          if curl --silent --max-time 5 --unix-socket /var/run/docker.sock http://localhost/_ping > /dev/null 2>&1; then
+            echo "::error::Docker still answers on /var/run/docker.sock; refusing to start Claude with allowAllUnixSockets."
+            exit 1
+          fi
+          echo "Docker socket is not reachable."
 
       - uses: anthropics/claude-code-action@v1
         with:
@@ -87,5 +97,17 @@ jobs:
           # profile denies, so every sandboxed command fails
           # (anthropics/claude-code#101946). Filesystem and network isolation
           # stay on. Passed here so it lands in user-level settings.
+          #
+          # The action commits and pushes through its own scripts, so the repo's
+          # "git push *" exclusion doesn't match. The push needs GitHub's network,
+          # which the sandbox blocks in an unattended run, so exclude that one
+          # script. Update the path if you move off @v1.
           settings: |
-            {"sandbox": {"network": {"allowAllUnixSockets": true}}}
+            {
+              "sandbox": {
+                "network": {"allowAllUnixSockets": true},
+                "excludedCommands": [
+                  "/home/runner/work/_actions/anthropics/claude-code-action/v1/scripts/git-push.sh *"
+                ]
+              }
+            }

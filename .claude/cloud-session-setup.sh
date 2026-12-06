@@ -37,18 +37,18 @@ step() {
   fi
 }
 
+# The environment's setup script disables Docker, because allowAllUnixSockets
+# would let sandboxed commands reach its root-equivalent socket. This script
+# runs inside the sandbox and can't stop a daemon, so refuse setup if reachable.
+if curl --silent --max-time 5 --unix-socket /var/run/docker.sock http://localhost/_ping > /dev/null 2>&1; then
+  echo "Docker answers on /var/run/docker.sock" >> "$log"
+  echo "hapticore cloud setup FAILED: Docker is reachable; disable it in the environment's setup script before continuing."
+  exit 1
+fi
+
 step pixi install --locked
 step pixi run install-psychopy
 step pixi run mock-cpp-build      # integration tests skip, not fail, without it
-
-# The environment's setup script disables Docker, because allowAllUnixSockets
-# would let sandboxed commands reach its root-equivalent socket. This script
-# runs inside the sandbox and can't stop a daemon, so it only checks.
-if curl --silent --max-time 5 --unix-socket /var/run/docker.sock http://localhost/_ping > /dev/null 2>&1; then
-  echo "Docker answers on /var/run/docker.sock" >> "$log"
-  echo "hapticore cloud setup complete, but Docker is reachable from sandboxed commands; don't use it. Check the environment's setup script."
-  exit 0
-fi
 
 echo "=== setup complete" >> "$log"
 echo "hapticore cloud setup complete (log: $log)."

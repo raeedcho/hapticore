@@ -16,11 +16,13 @@ import logging
 import multiprocessing
 import multiprocessing.queues
 import re
+import secrets
 import time
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+import numpy as np
 import zmq
 
 from hapticore.audio import make_audio_interface
@@ -79,6 +81,17 @@ _STATUS_DASHBOARD_READY_POLL_INTERVAL_S = 0.1
 _STATUS_DASHBOARD_SUBSCRIPTION_GRACE_S = 0.05
 _STATUS_DASHBOARD_SHUTDOWN_TIMEOUT_S = 5.0
 _STATUS_DASHBOARD_TERMINATE_JOIN_TIMEOUT_S = 2.0
+
+
+# Random stream indices derived from the session seed (ADR-018).
+# Stream 1 is reserved for parameter draws (PD.3).
+_TRIAL_ORDER_STREAM = 0
+
+
+def _stream_seed(seed: int, stream: int) -> int:
+    """Derive the seed for random stream ``stream`` from the session seed."""
+    seq = np.random.SeedSequence(seed, spawn_key=(stream,))
+    return int(seq.generate_state(1, np.uint64)[0])
 
 
 @dataclasses.dataclass
@@ -146,15 +159,24 @@ class SessionManager:
         *,
         xipppy_module: ModuleType | None = None,
     ) -> None:
-        self._config = config
+        # Resolve the effective seed and keep a copy of the config that
+        # carries it, so receipts record it. The caller's config is never
+        # mutated: the control center reuses one config across sessions.
+        seed = config.task.seed
+        if seed is None:
+            seed = secrets.randbits(32)
+        self._config = config.model_copy(
+            update={"task": config.task.model_copy(update={"seed": seed})},
+        )
         self._xipppy_module = xipppy_module
 
         try:
             self._trial_manager = TrialManager(
-                conditions=config.task.conditions,
-                block_size=config.task.block_size,
-                num_blocks=config.task.num_blocks,
-                randomization=config.task.randomization,
+                conditions=self._config.task.conditions,
+                block_size=self._config.task.block_size,
+                num_blocks=self._config.task.num_blocks,
+                randomization=self._config.task.randomization,
+                seed=_stream_seed(seed, _TRIAL_ORDER_STREAM),
             )
         except (ValueError, TypeError) as exc:
             raise ValueError(f"Invalid task config for TrialManager: {exc}") from exc
@@ -991,17 +1013,19 @@ class SessionManager:
 
         The segment receipt captures everything needed to understand this
         segment in isolation:
-        - Config snapshot (full resolved config at session start)
+        - Config snapshot (full resolved config at session start, with
+          the effective seed; later parameter changes are not reflected)
         - active_params (task parameter values at segment start — critical
           for standalone analysis when params were changed in a prior segment)
         - Trial summary (session-wide count and outcomes)
         - Recording systems and hardware info
         - Segment timing and trial range
 
-        Param changes during the segment are in the events TSV
-        (msg_type="param" rows) and are not duplicated here. To
-        reconstruct the full parameter history: start with active_params,
-        then apply param events chronologically.
+        Per-trial parameter values are in the ``trials.tsv`` ``params``
+        column. ``params.tsv`` records when configured values changed,
+        and is not duplicated here. To reconstruct the parameter history
+        of the segment: start with active_params, then apply the
+        params.tsv rows in order.
         """
         seg = self._current_segment
         if seg is None or self._session_id is None:
@@ -1060,7 +1084,6 @@ class SessionManager:
             "initial_params": (
                 dict(self._config.task.params) if self._config.task.params else {}
             ),
-            "param_changes": [],
             "segments": self._segments,
             "recording": {
                 "session_dir": str(self._session_dir),

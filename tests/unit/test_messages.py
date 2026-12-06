@@ -315,6 +315,7 @@ class TestTrialResult:
             block_number=1,
             outcome="success",
             condition={"target_angle": 90},
+            params={"hold_time": 0.5},
             extra_data={"reaction_time": 0.45},
         )
         data = serialize(msg)
@@ -325,12 +326,13 @@ class TestTrialResult:
         assert restored.block_number == msg.block_number
         assert restored.outcome == msg.outcome
         assert restored.condition == msg.condition
+        assert restored.params == msg.params
         assert restored.extra_data == msg.extra_data
 
     def test_empty_extra_data(self) -> None:
         msg = TrialResult(
             timestamp=1.0, trial_number=0, block_number=0,
-            outcome="timeout", condition={}, extra_data={},
+            outcome="timeout", condition={}, params={}, extra_data={},
         )
         data = serialize(msg)
         restored = deserialize(data, TrialResult)

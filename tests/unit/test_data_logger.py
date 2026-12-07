@@ -926,17 +926,13 @@ class TestDataLoggerRouting:
                 old_value=0.5, new_value=0.3,
             )
 
-            def republish_events() -> None:
-                pub.publish(TOPIC_EVENT, serialize(transition))
-                pub.publish(TOPIC_EVENT, serialize(update))
-
-            def rows_present() -> bool:
-                return (
-                    "reach" in events_path.read_text()
-                    and "hold_time" in params_path.read_text()
-                )
-
-            wait_for(rows_present, "routed rows", republish_events)
+            # The logger buffers rows until stop_recording flushes and closes
+            # the files, so don't poll the TSVs. The subscription is known to
+            # be connected (start_recording was received), and a single PUB
+            # socket preserves order, so both rows are processed before the
+            # stop. The sidecar is written after the files are closed.
+            pub.publish(TOPIC_EVENT, serialize(transition))
+            pub.publish(TOPIC_EVENT, serialize(update))
             pub.publish(TOPIC_SESSION, msg("stop_recording"))
             wait_for(sidecar_path.exists, "haptic sidecar")
         finally:

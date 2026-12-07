@@ -22,6 +22,7 @@ import zmq
 from hapticore.core.config import DisplayConfig, ZMQConfig
 from hapticore.core.messages import TOPIC_DISPLAY, TOPIC_EVENT, TOPIC_STATE, TrialEvent, serialize
 from hapticore.core.messaging import drain_sub_messages
+from hapticore.core.process_watchdog import start_parent_watchdog
 from hapticore.display._x11 import restore_pointer_focus
 
 if TYPE_CHECKING:
@@ -62,6 +63,8 @@ class DisplayProcess(multiprocessing.Process):
 
     def run(self) -> None:
         """Entry point executed in the child process."""
+        start_parent_watchdog(self._shutdown)
+
         # Disable pyglet's shadow window on Linux. The shadow window is a
         # hidden 1x1 GL context probe created at import time. In Zaphod
         # multi-screen setups, it anchors the real window to the wrong X

@@ -393,6 +393,72 @@ class TestSessionManagerDataLoggerIntegration:
             finally:
                 mgr.stop()
 
+    def _record_with_fake_logger(
+        self, tmp_path: Path, *, alive: bool, exit_code: int | None,
+    ) -> tuple[Any, dict[str, Any], list[bool | None]]:
+        from hapticore.session import SessionManager
+
+        config = self._minimal_config(tmp_path, data_logging_enabled=True)
+        fake_proc, make_and_capture = self._make_ready_proc_mock()
+        fake_proc.exitcode = exit_code
+        seen: list[bool | None] = []
+        with patch(
+            "hapticore.session.manager.DataLoggerProcess",
+            side_effect=make_and_capture,
+        ):
+            mgr = SessionManager(config)
+            mgr.start()
+            try:
+                seen.append(mgr.data_logger_alive)  # not recording yet
+                mgr.start_recording()
+                fake_proc.is_alive.return_value = alive
+                seen.append(mgr.data_logger_alive)
+                seg_dir = mgr.current_segment_dir
+                assert seg_dir is not None
+                mgr.stop_recording()
+                seen.append(mgr.data_logger_alive)
+            finally:
+                mgr.stop()
+        receipt = json.loads((seg_dir / "segment_receipt.json").read_text())
+        return receipt["recording"], receipt, seen
+
+    def test_dead_logger_recorded_in_receipt(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        with caplog.at_level("ERROR"):
+            rec, _, seen = self._record_with_fake_logger(
+                tmp_path, alive=False, exit_code=1,
+            )
+        assert seen == [None, False, None]
+        assert rec["data_logger_complete"] is False
+        assert rec["data_logger_exit_code"] == 1
+        assert any("DataLoggerProcess exited" in r.message for r in caplog.records)
+
+    def test_running_logger_recorded_in_receipt(self, tmp_path: Path) -> None:
+        rec, _, seen = self._record_with_fake_logger(
+            tmp_path, alive=True, exit_code=None,
+        )
+        assert seen == [None, True, None]
+        assert rec["data_logger_complete"] is True
+        assert rec["data_logger_exit_code"] is None
+
+    def test_logger_fields_null_when_disabled(self, tmp_path: Path) -> None:
+        from hapticore.session import SessionManager
+
+        mgr = SessionManager(self._minimal_config(tmp_path, data_logging_enabled=False))
+        mgr.start()
+        try:
+            mgr.start_recording()
+            assert mgr.data_logger_alive is None
+            seg_dir = mgr.current_segment_dir
+            assert seg_dir is not None
+            mgr.stop_recording()
+        finally:
+            mgr.stop()
+        rec = json.loads((seg_dir / "segment_receipt.json").read_text())["recording"]
+        assert rec["data_logger_complete"] is None
+        assert rec["data_logger_exit_code"] is None
+
     def test_data_logger_shutdown_on_stop(self, tmp_path: Path) -> None:
         from hapticore.session import SessionManager
 
@@ -876,6 +942,7 @@ class TestDataLoggerRouting:
             TOPIC_SESSION,
             ParamUpdate,
             SessionControl,
+            SessionNote,
             StateTransition,
             serialize,
         )
@@ -892,6 +959,7 @@ class TestDataLoggerRouting:
         proc = DataLoggerProcess(tmp_path, "s", zmq_config, ready_event=ready)
         behavior = tmp_path / "behavior"
         events_path = behavior / "s_events.tsv"
+        notes_path = behavior / "s_notes.tsv"
         params_path = behavior / "s_params.tsv"
         sidecar_path = behavior / "s_haptic.json"
 
@@ -909,12 +977,14 @@ class TestDataLoggerRouting:
         try:
             proc.start()
             assert ready.wait(10.0)
-            # start_recording is ignored while already recording, so republish
-            # until the files exist (PUB/SUB drops pre-connection messages).
+            # The files exist as soon as the logger is ready, so they don't
+            # prove the subscription is live. Republish a note until it lands
+            # (PUB/SUB drops pre-connection messages).
+            note = SessionNote(timestamp=0.5, trial_number=-1, text="handshake")
             wait_for(
-                lambda: events_path.exists() and params_path.exists(),
-                "recording files",
-                lambda: pub.publish(TOPIC_SESSION, msg("start_recording")),
+                lambda: "handshake" in notes_path.read_text(),
+                "subscription handshake",
+                lambda: pub.publish(TOPIC_EVENT, serialize(note)),
             )
 
             transition = StateTransition(
@@ -926,11 +996,9 @@ class TestDataLoggerRouting:
                 old_value=0.5, new_value=0.3,
             )
 
-            # The logger buffers rows until stop_recording flushes and closes
-            # the files, so don't poll the TSVs. The subscription is known to
-            # be connected (start_recording was received), and a single PUB
-            # socket preserves order, so both rows are processed before the
-            # stop. The sidecar is written after the files are closed.
+            # The subscription is known to be live, and a single PUB socket
+            # preserves order, so both rows are processed before the stop.
+            # The sidecar is written after the files are closed.
             pub.publish(TOPIC_EVENT, serialize(transition))
             pub.publish(TOPIC_EVENT, serialize(update))
             pub.publish(TOPIC_SESSION, msg("stop_recording"))
@@ -951,3 +1019,227 @@ class TestDataLoggerRouting:
             "timestamp_s\ttrial_number\tparam\told_value\tnew_value"
         )
         assert params_lines[1] == "2.0\t4\thold_time\t0.5\t0.3"
+
+
+# ---------------------------------------------------------------------------
+# Crash safety
+# ---------------------------------------------------------------------------
+
+
+class TestLineBufferedOpeners:
+    """Each TSV row must reach the OS without flush() or close()."""
+
+    @pytest.mark.parametrize(
+        ("opener", "suffix", "row"),
+        [
+            (lambda p: DataLoggerProcess._open_files(p, p.with_suffix(".bin"))[0],
+             "events.tsv", "1.0\t1\tstate\treach\t5\n"),
+            (DataLoggerProcess._open_notes_file, "notes.tsv", "1.0\t1\thello\n"),
+            (DataLoggerProcess._open_trials_file, "trials.tsv", "1.0\t1\t0\tsuccess\t{}\t{}\t{}\n"),
+            (DataLoggerProcess._open_params_file, "params.tsv", "1.0\t1\tp\t1\t2\n"),
+        ],
+    )
+    def test_row_visible_without_flush(
+        self, tmp_path: Path, opener: Any, suffix: str, row: str,
+    ) -> None:
+        path = tmp_path / suffix
+        f = opener(path)
+        try:
+            f.write(row)
+            text = path.read_text()  # separate reader
+            lines = text.splitlines(keepends=True)
+            assert len(lines) == 2
+            assert lines[0].startswith("timestamp_s\t")
+            assert lines[1] == row
+        finally:
+            f.close()
+
+
+def _make_real_logger(
+    tmp_path: Path, tag: str,
+) -> tuple[Any, Any, Any, Any, Any]:
+    import multiprocessing
+
+    import zmq
+
+    from hapticore.core.config import ZMQConfig
+    from hapticore.core.messaging import EventPublisher, make_ipc_address
+
+    zmq_config = ZMQConfig(
+        event_pub_address=make_ipc_address(f"dl_{tag}_evt"),
+        haptic_state_address=make_ipc_address(f"dl_{tag}_state"),
+    )
+    ready = multiprocessing.Event()
+    ctx = zmq.Context()
+    pub = EventPublisher(ctx, zmq_config.event_pub_address)
+    proc = DataLoggerProcess(tmp_path, "s", zmq_config, ready_event=ready)
+    return proc, ready, ctx, pub, zmq_config
+
+
+def _wait_for(cond: Any, what: str, republish: Any = None, timeout: float = 15.0) -> None:
+    import time
+
+    deadline = time.monotonic() + timeout
+    while not cond():
+        assert time.monotonic() < deadline, f"timed out waiting for {what}"
+        if republish is not None:
+            republish()
+        time.sleep(0.02)
+
+
+class TestLoggerStartup:
+    def test_files_exist_with_headers_when_ready(self, tmp_path: Path) -> None:
+        (tmp_path / "behavior").mkdir()
+        proc, ready, ctx, pub, _ = _make_real_logger(tmp_path, "startup")
+        try:
+            proc.start()
+            assert ready.wait(10.0)
+            behavior = tmp_path / "behavior"
+            headers = {
+                "s_events.tsv": "timestamp_s\ttrial_number\tmsg_type\tname\tevent_code\n",
+                "s_notes.tsv": "timestamp_s\ttrial_number\ttext\n",
+                "s_trials.tsv": (
+                    "timestamp_s\ttrial_number\tblock_number\t"
+                    "outcome\tcondition\tparams\textra_data\n"
+                ),
+                "s_params.tsv": "timestamp_s\ttrial_number\tparam\told_value\tnew_value\n",
+            }
+            for name, header in headers.items():
+                assert (behavior / name).read_text() == header
+            assert (behavior / "s_haptic.bin").exists()
+        finally:
+            proc.request_shutdown()
+            proc.join(5.0)
+            if proc.is_alive():
+                proc.terminate()
+            pub.close()
+            ctx.term()
+
+    def test_missing_behavior_dir_exits_without_ready(self, tmp_path: Path) -> None:
+        proc, ready, ctx, pub, _ = _make_real_logger(tmp_path, "nodir")
+        try:
+            proc.start()
+            proc.join(10.0)
+            assert not proc.is_alive()
+            assert proc.exitcode not in (None, 0)
+            assert not ready.is_set()
+        finally:
+            if proc.is_alive():
+                proc.terminate()
+            pub.close()
+            ctx.term()
+
+
+class TestLoggerCrashSafety:
+    def test_rows_survive_sigkill(self, tmp_path: Path) -> None:
+        import os
+        import signal
+
+        from hapticore.core.messages import (
+            TOPIC_EVENT,
+            SessionNote,
+            StateTransition,
+            TrialResult,
+            serialize,
+        )
+
+        if not hasattr(signal, "SIGKILL"):
+            pytest.skip("SIGKILL unavailable")
+        behavior = tmp_path / "behavior"
+        behavior.mkdir()
+        proc, ready, ctx, pub, _ = _make_real_logger(tmp_path, "kill")
+        notes = behavior / "s_notes.tsv"
+        trials = behavior / "s_trials.tsv"
+        events = behavior / "s_events.tsv"
+        try:
+            proc.start()
+            assert ready.wait(10.0)
+            note = SessionNote(timestamp=0.5, trial_number=-1, text="handshake")
+            _wait_for(
+                lambda: "handshake" in notes.read_text(), "handshake",
+                lambda: pub.publish(TOPIC_EVENT, serialize(note)),
+            )
+            pub.publish(TOPIC_EVENT, serialize(TrialResult(
+                timestamp=1.0, trial_number=7, block_number=0, outcome="success",
+                condition={"a": 1}, params={"hold_time": 0.5}, extra_data={},
+            )))
+            pub.publish(TOPIC_EVENT, serialize(StateTransition(
+                timestamp=2.0, trial_number=7, new_state="reach",
+                previous_state="iti", trigger="go", event_code=5,
+            )))
+            _wait_for(
+                lambda: "\tsuccess\t" in trials.read_text()
+                and "\treach\t" in events.read_text(),
+                "trial and state rows",
+            )
+            assert proc.pid is not None
+            os.kill(proc.pid, signal.SIGKILL)
+            proc.join(5.0)
+            assert "\tsuccess\t" in trials.read_text()
+            assert "\treach\t" in events.read_text()
+        finally:
+            if proc.is_alive():
+                proc.kill()
+            pub.close()
+            ctx.term()
+
+
+def _orphan_helper(
+    tmp_path: Path, event_addr: str, state_addr: str, q: Any,
+) -> None:
+    """Run in a non-daemonic process: start a logger and report its pid."""
+    import multiprocessing
+
+    from hapticore.core.config import ZMQConfig
+
+    ready = multiprocessing.Event()
+    proc = DataLoggerProcess(
+        tmp_path, "s",
+        ZMQConfig(event_pub_address=event_addr, haptic_state_address=state_addr),
+        ready_event=ready,
+    )
+    proc.start()
+    ready.wait(10.0)
+    q.put(proc.pid)
+    import time
+
+    time.sleep(60)
+
+
+class TestOrphanedLogger:
+    def test_orphaned_logger_writes_sidecar(self, tmp_path: Path) -> None:
+        import multiprocessing
+        import os
+        import signal
+
+        from hapticore.core.messaging import make_ipc_address
+
+        if not hasattr(signal, "SIGKILL"):
+            pytest.skip("SIGKILL unavailable")
+        (tmp_path / "behavior").mkdir()
+        sidecar = tmp_path / "behavior" / "s_haptic.json"
+        mp = multiprocessing.get_context("spawn")
+        q = mp.Queue()
+        helper = mp.Process(
+            target=_orphan_helper,
+            args=(
+                tmp_path, make_ipc_address("orph_evt"), make_ipc_address("orph_state"), q,
+            ),
+            daemon=False,
+        )
+        logger_pid: int | None = None
+        try:
+            helper.start()
+            logger_pid = q.get(timeout=30.0)
+            assert helper.pid is not None
+            os.kill(helper.pid, signal.SIGKILL)  # skips helper's atexit
+            helper.join(5.0)
+            _wait_for(sidecar.exists, "sidecar from orphaned logger", timeout=20.0)
+        finally:
+            if helper.is_alive():
+                helper.kill()
+            if logger_pid is not None:
+                try:
+                    os.kill(logger_pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass

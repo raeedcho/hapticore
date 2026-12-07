@@ -18,6 +18,7 @@ import zmq
 from hapticore.core.config import DashboardConfig, ZMQConfig
 from hapticore.core.messages import TOPIC_EVENT
 from hapticore.core.messaging import drain_sub_messages
+from hapticore.core.process_watchdog import start_parent_watchdog
 from hapticore.dashboard import SpawnProcess, _spawn_ctx
 
 logger = logging.getLogger(__name__)
@@ -170,6 +171,8 @@ class StatusDashboardProcess(SpawnProcess):
         runs a custom event loop interleaving Qt event processing with ZMQ
         message polling via a QTimer.
         """
+        start_parent_watchdog(self._shutdown)
+
         from PyQt6 import QtCore, QtGui, QtWidgets  # noqa: PLC0415
 
         signal.signal(signal.SIGINT, signal.SIG_IGN)

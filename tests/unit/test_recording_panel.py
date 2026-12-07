@@ -240,3 +240,53 @@ class TestWarningBanner:
         assert not panel._warning_label.isHidden()
         panel.set_session(None, None)
         assert panel._warning_label.isHidden()
+
+
+class TestDataLoggerCheck:
+    def test_dead_logger_sets_error_label_and_logs_once(
+        self, qapp: QApplication, mock_session: MagicMock,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        panel = RecordingPanel()
+        panel.set_session(mock_session, None)
+        mock_session.is_recording = True
+        mock_session.data_logger_alive = False
+        with caplog.at_level("ERROR"):
+            panel._check_data_logger()
+            panel._check_data_logger()
+        assert "behavior logger stopped" in panel._status_label.text()
+        assert "restart" in panel._status_label.text()
+        assert len([r for r in caplog.records if r.levelname == "ERROR"]) == 1
+        mock_session.stop_recording.assert_not_called()
+
+    def test_live_logger_leaves_label_alone(
+        self, qapp: QApplication, mock_session: MagicMock,
+    ) -> None:
+        panel = RecordingPanel()
+        panel.set_session(mock_session, None)
+        mock_session.is_recording = True
+        mock_session.data_logger_alive = True
+        panel._status_label.setText("Recording: seg-001")
+        panel._check_data_logger()
+        assert panel._status_label.text() == "Recording: seg-001"
+
+    def test_check_ignored_when_not_recording(
+        self, qapp: QApplication, mock_session: MagicMock,
+    ) -> None:
+        panel = RecordingPanel()
+        panel.set_session(mock_session, None)
+        mock_session.is_recording = False
+        mock_session.data_logger_alive = False
+        panel._check_data_logger()
+        assert panel._status_label.text() == "Not recording"
+
+    def test_timer_runs_only_while_recording(
+        self, qapp: QApplication, mock_session: MagicMock,
+    ) -> None:
+        panel = RecordingPanel()
+        panel.set_session(mock_session, None)
+        assert not panel._logger_timer.isActive()
+        panel._on_start_recording()
+        assert panel._logger_timer.isActive()
+        panel._on_stop_recording()
+        assert not panel._logger_timer.isActive()

@@ -21,6 +21,7 @@ import zmq
 
 from hapticore.core.config import ZMQConfig
 from hapticore.core.messages import TOPIC_EVENT, TOPIC_SESSION, TOPIC_STATE
+from hapticore.core.process_watchdog import start_parent_watchdog
 
 logger = logging.getLogger(__name__)
 
@@ -43,13 +44,26 @@ class DataLoggerProcess(multiprocessing.Process):
     - haptic_state_address / TOPIC_STATE: HapticState messages →
       appended as float64 binary to a .bin file.
 
-    Also subscribes to event_pub_address / TOPIC_SESSION for
-    start_recording/stop_recording commands. The process is running
-    for the entire session (started in SessionManager.start()), but
-    only writes to disk between start_recording and stop_recording.
-    This supports test-before-record workflows: the subscriptions
-    stay warm during test trials, so no messages are lost when
-    recording begins.
+    Also subscribes to event_pub_address / TOPIC_SESSION for the
+    stop_recording command.
+
+    Lifecycle: one logger process serves one recording segment.
+    ``SessionManager.start_recording()`` starts it; it opens all its
+    files and writes their headers in ``run()`` before setting
+    ``ready_event``, and records from then until ``stop_recording`` or
+    shutdown. If the files can't be opened the process exits before
+    signaling ready. There is no ``start_recording`` handling: a process
+    started for one segment has nothing to start.
+
+    Flushing: the four TSV files are line-buffered, so each row reaches
+    the OS as soon as it is written and a crash of a hapticore process
+    loses no logged rows. ``haptic.bin`` stays block-buffered; a crash
+    loses at most its last buffer (a few KB). Rows reach the OS page
+    cache, not necessarily the disk, so power loss can still lose data.
+
+    Orphans: ``start_parent_watchdog`` sets the shutdown event if the
+    parent process dies, so an orphaned logger closes its files and
+    writes the sidecar through the normal shutdown path.
 
     File layout (under session_dir/behavior/):
     - {session_id}_events.tsv: tab-separated behavioral events
@@ -88,6 +102,7 @@ class DataLoggerProcess(multiprocessing.Process):
 
     def run(self) -> None:
         """Entry point in child process."""
+        start_parent_watchdog(self._shutdown)
         signal.signal(signal.SIGINT, signal.SIG_IGN)
 
         behavior_dir = self._session_dir / "behavior"
@@ -97,6 +112,24 @@ class DataLoggerProcess(multiprocessing.Process):
         notes_path = behavior_dir / f"{self._session_id}_notes.tsv"
         trials_path = behavior_dir / f"{self._session_id}_trials.tsv"
         params_path = behavior_dir / f"{self._session_id}_params.tsv"
+
+        # Open all files before signaling ready. On failure the process
+        # exits without setting ready_event, so start_recording() raises.
+        # The finally block below owns closing whatever was opened.
+        events_file: TextIO | None = None
+        haptic_file: BinaryIO | None = None
+        notes_file: TextIO | None = None
+        trials_file: TextIO | None = None
+        params_file: TextIO | None = None
+        try:
+            events_file, haptic_file = self._open_files(events_path, haptic_bin_path)
+            notes_file = self._open_notes_file(notes_path)
+            trials_file = self._open_trials_file(trials_path)
+            params_file = self._open_params_file(params_path)
+        except Exception:
+            logger.exception("DataLogger: could not open behavior files")
+            self._close_all(events_file, haptic_file, notes_file, trials_file, params_file)
+            raise
 
         # ZMQ setup: two SUB sockets
         ctx = zmq.Context()
@@ -123,12 +156,7 @@ class DataLoggerProcess(multiprocessing.Process):
         if self._ready_event is not None:
             self._ready_event.set()
 
-        recording = False
-        events_file: TextIO | None = None
-        haptic_file: BinaryIO | None = None
-        notes_file: TextIO | None = None
-        trials_file: TextIO | None = None
-        params_file: TextIO | None = None
+        recording = True
         haptic_sample_count = 0
         last_error_log_time = 0.0
 
@@ -144,27 +172,11 @@ class DataLoggerProcess(multiprocessing.Process):
 
                     if msg_type == "SessionControl":
                         action = msg.get("action")
-                        if action == "start_recording" and not recording:
-                            events_file, haptic_file = self._open_files(
-                                events_path, haptic_bin_path,
+                        if action == "stop_recording" and recording:
+                            self._close_all(
+                                events_file, haptic_file, notes_file,
+                                trials_file, params_file,
                             )
-                            notes_file = self._open_notes_file(notes_path)
-                            trials_file = self._open_trials_file(trials_path)
-                            params_file = self._open_params_file(params_path)
-                            recording = True
-                            haptic_sample_count = 0
-                            logger.info("DataLogger: recording started")
-                        elif action == "stop_recording" and recording:
-                            self._close_files(events_file, haptic_file)
-                            if notes_file is not None:
-                                notes_file.flush()
-                                notes_file.close()
-                            if trials_file is not None:
-                                trials_file.flush()
-                                trials_file.close()
-                            if params_file is not None:
-                                params_file.flush()
-                                params_file.close()
                             events_file = None
                             haptic_file = None
                             notes_file = None
@@ -217,17 +229,8 @@ class DataLoggerProcess(multiprocessing.Process):
                             last_error_log_time = now
 
         finally:
+            self._close_all(events_file, haptic_file, notes_file, trials_file, params_file)
             if recording:
-                self._close_files(events_file, haptic_file)
-                if notes_file is not None:
-                    notes_file.flush()
-                    notes_file.close()
-                if trials_file is not None:
-                    trials_file.flush()
-                    trials_file.close()
-                if params_file is not None:
-                    params_file.flush()
-                    params_file.close()
                 self._write_haptic_sidecar(
                     haptic_sidecar_path, haptic_sample_count,
                 )
@@ -243,12 +246,24 @@ class DataLoggerProcess(multiprocessing.Process):
 
         Writes the TSV header line on open.
         """
-        events_file: TextIO = events_path.open("w", newline="")
+        events_file: TextIO = events_path.open("w", newline="", buffering=1)
         events_file.write(
             "timestamp_s\ttrial_number\tmsg_type\tname\tevent_code\n"
         )
         haptic_file: BinaryIO = haptic_bin_path.open("wb")
         return events_file, haptic_file
+
+    @classmethod
+    def _close_all(cls, *files: TextIO | BinaryIO | None) -> None:
+        """Flush and close every non-None file, even if one fails."""
+        for f in files:
+            if f is None:
+                continue
+            try:
+                f.flush()
+                f.close()
+            except Exception:
+                logger.exception("DataLogger: error closing %s", getattr(f, "name", f))
 
     @staticmethod
     def _close_files(
@@ -268,7 +283,7 @@ class DataLoggerProcess(multiprocessing.Process):
 
         Writes the TSV header line on open.
         """
-        notes_file: TextIO = notes_path.open("w", newline="")
+        notes_file: TextIO = notes_path.open("w", newline="", buffering=1)
         notes_file.write("timestamp_s\ttrial_number\ttext\n")
         return notes_file
 
@@ -299,7 +314,7 @@ class DataLoggerProcess(multiprocessing.Process):
 
         Writes the TSV header line on open.
         """
-        params_file: TextIO = params_path.open("w", newline="")
+        params_file: TextIO = params_path.open("w", newline="", buffering=1)
         params_file.write("timestamp_s\ttrial_number\tparam\told_value\tnew_value\n")
         return params_file
 
@@ -330,7 +345,7 @@ class DataLoggerProcess(multiprocessing.Process):
 
         Writes the TSV header line on open.
         """
-        trials_file: TextIO = trials_path.open("w", newline="")
+        trials_file: TextIO = trials_path.open("w", newline="", buffering=1)
         trials_file.write(
             "timestamp_s\ttrial_number\tblock_number\t"
             "outcome\tcondition\tparams\textra_data\n"

@@ -26,6 +26,7 @@ import zmq
 
 from hapticore.core.config import SyncConfig, ZMQConfig
 from hapticore.core.messages import TOPIC_EVENT, TOPIC_SESSION, TOPIC_SYNC
+from hapticore.core.process_watchdog import start_parent_watchdog
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +76,8 @@ class SyncProcess(multiprocessing.Process):
 
     def run(self) -> None:
         """Entry point executed in the child process."""
+        start_parent_watchdog(self._shutdown)
+
         from hapticore.sync import protocol
         from hapticore.sync.teensy_serial import TeensySerialClient
 

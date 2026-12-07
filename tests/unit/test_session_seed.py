@@ -19,6 +19,7 @@ from hapticore.core.config import (
 from hapticore.core.messages import TOPIC_EVENT, TrialResult, deserialize
 from hapticore.session import SessionManager
 from hapticore.tasks.base import BaseTask, ParamSpec
+from hapticore.tasks.trial_manager import TrialManager
 
 
 def _config(tmp_path: Path, seed: int | None) -> ExperimentConfig:
@@ -42,8 +43,7 @@ def _config(tmp_path: Path, seed: int | None) -> ExperimentConfig:
     )
 
 
-def _order(mgr: SessionManager) -> list[Any]:
-    tm = mgr._trial_manager
+def _order(tm: TrialManager) -> list[Any]:
     out: list[Any] = []
     while (cond := tm.advance()) is not None:
         out.append(cond["id"])
@@ -52,15 +52,32 @@ def _order(mgr: SessionManager) -> list[Any]:
 
 class TestSessionSeed:
     def test_same_seed_same_order(self, tmp_path: Path) -> None:
-        a = _order(SessionManager(_config(tmp_path, 1234)))
-        b = _order(SessionManager(_config(tmp_path, 1234)))
+        a = _order(SessionManager(_config(tmp_path, 1234)).trial_manager)
+        b = _order(SessionManager(_config(tmp_path, 1234)).trial_manager)
         assert a == b
         assert len(a) == 32
 
     def test_different_seeds_different_order(self, tmp_path: Path) -> None:
-        a = _order(SessionManager(_config(tmp_path, 1)))
-        b = _order(SessionManager(_config(tmp_path, 2)))
+        a = _order(SessionManager(_config(tmp_path, 1)).trial_manager)
+        b = _order(SessionManager(_config(tmp_path, 2)).trial_manager)
         assert a != b
+
+    def test_trial_order_seed_derivation_pinned(self, tmp_path: Path) -> None:
+        # If this fails, the seed derivation (_stream_seed or the trial-order
+        # stream index) changed. Restore the derivation; do NOT update the
+        # constant, or receipts from old sessions stop replaying.
+        # 4985326416798289662 is ADR-018's stream-0 value:
+        # int(numpy.random.SeedSequence(1234, spawn_key=(0,))
+        #     .generate_state(1, numpy.uint64)[0])
+        config = _config(tmp_path, 1234)
+        direct = TrialManager(
+            conditions=config.task.conditions,
+            block_size=config.task.block_size,
+            num_blocks=config.task.num_blocks,
+            randomization=config.task.randomization,
+            seed=4985326416798289662,
+        )
+        assert _order(SessionManager(config).trial_manager) == _order(direct)
 
     def test_caller_config_not_mutated(self, tmp_path: Path) -> None:
         config = _config(tmp_path, None)
@@ -82,17 +99,19 @@ class TestSessionSeed:
         assert 0 <= seed < 2**32
         assert "param_changes" not in receipt
 
-        original = _order(mgr)
-        replay = _order(SessionManager(_config(tmp_path, seed)))
+        original = _order(mgr.trial_manager)
+        replay = _order(SessionManager(_config(tmp_path, seed)).trial_manager)
         assert replay == original
         assert len(original) == 32
 
     def test_segment_receipt_records_seed(self, tmp_path: Path) -> None:
         mgr = SessionManager(_config(tmp_path, 99))
         mgr.start()
-        mgr.start_recording()
-        mgr.stop_recording()
-        mgr.stop()
+        try:
+            mgr.start_recording()
+            mgr.stop_recording()
+        finally:
+            mgr.stop()
         assert mgr.session_dir is not None
         receipts = list(mgr.session_dir.rglob("segment_receipt.json"))
         assert len(receipts) == 1

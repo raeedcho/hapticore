@@ -794,7 +794,7 @@ class TestShadowWindowEnv:
                 "hapticore.display.photodiode": MagicMock(),
                 "hapticore.display.scene_manager": MagicMock(),
             },
-        ):
+        ), unittest.mock.patch("hapticore.display.process.start_parent_watchdog"):
             with unittest.mock.patch.object(
                 proc, "_frame_loop", side_effect=KeyboardInterrupt
             ):

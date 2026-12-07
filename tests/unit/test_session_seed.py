@@ -82,11 +82,10 @@ class TestSessionSeed:
         assert 0 <= seed < 2**32
         assert "param_changes" not in receipt
 
-        fresh = _order(SessionManager(_config(tmp_path, None)))
+        original = _order(mgr)
         replay = _order(SessionManager(_config(tmp_path, seed)))
-        again = _order(SessionManager(_config(tmp_path, seed)))
-        assert replay == again
-        assert len(fresh) == len(replay)
+        assert replay == original
+        assert len(original) == 32
 
     def test_segment_receipt_records_seed(self, tmp_path: Path) -> None:
         mgr = SessionManager(_config(tmp_path, 99))

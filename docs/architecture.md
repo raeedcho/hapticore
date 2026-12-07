@@ -219,13 +219,14 @@ Offline alignment extracts sync edges from each system (emitted by the Teensy sy
 
 ```
 {recording.save_dir}/sub-{subject}/ses-{YYYYMMDD}_{NNN}/
-├── session_receipt.json      # timing, config snapshot, segment list, trial summary; parameter changes are in *_events.tsv
+├── session_receipt.json      # timing, config snapshot, segment list, trial summary; parameter changes are in each segment's *_params.tsv
 └── {segment}/                # seg-001, seg-002, … or a custom label
     ├── segment_receipt.json  # config snapshot, trial summary, and recording settings for this segment
     ├── behavior/
     │   ├── *_events.tsv      # all state transitions and events
     │   ├── *_notes.tsv       # experimenter notes
-    │   ├── *_trials.tsv      # per-trial summary
+    │   ├── *_trials.tsv      # per-trial summary, including the parameter values each trial used
+    │   ├── *_params.tsv      # applied parameter changes (timestamp, first trial using the new value, param, old/new value as JSON)
     │   ├── *_haptic.bin      # high-rate haptic state (float64)
     │   └── *_haptic.json     # haptic binary sidecar (columns, dtype, sample count)
     ├── neural/
@@ -242,7 +243,7 @@ The `field_state` dict within `HapticState` carries force-field-specific state. 
 
 ## Configuration
 
-The configuration system uses `pydantic-settings` for layered composition from multiple sources. The top-level `ExperimentConfig` (a `BaseSettings` subclass) composes: SubjectConfig, HapticConfig, DisplayConfig, RecordingConfig, TaskConfig, SyncConfig, ZMQConfig, AudioConfig, and an optional DashboardConfig (present only when the config includes a `dashboard:` block). All nested models remain plain `BaseModel`. Validated at load time — invalid parameters fail before any hardware initializes. The resolved config is saved as `config_snapshot` in every session and segment receipt.
+The configuration system uses `pydantic-settings` for layered composition from multiple sources. The top-level `ExperimentConfig` (a `BaseSettings` subclass) composes: SubjectConfig, HapticConfig, DisplayConfig, RecordingConfig, TaskConfig, SyncConfig, ZMQConfig, AudioConfig, and an optional DashboardConfig (present only when the config includes a `dashboard:` block). All nested models remain plain `BaseModel`. Validated at load time — invalid parameters fail before any hardware initializes. The resolved config is saved as `config_snapshot` in every session and segment receipt. It holds the effective session seed (`task.seed`; drawn from OS entropy when unset, so a session's trial order can be replayed from its receipt) and only the session-start configuration; later parameter changes are in `*_params.tsv`.
 
 **Source priority** (highest wins):
 

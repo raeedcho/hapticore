@@ -280,6 +280,13 @@ class TaskConfig(BaseModel):
     randomization: str = Field(
         default="pseudorandom", pattern=r"^(pseudorandom|sequential|latin_square)$"
     )
+    seed: int | None = Field(
+        default=None,
+        ge=0,
+        lt=2**32,
+        description="Session seed. None means SessionManager draws one from OS "
+                    "entropy and records it in the receipts' config_snapshot.",
+    )
 
 
 class EventCodeMap(BaseModel):

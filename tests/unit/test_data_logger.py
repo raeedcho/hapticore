@@ -112,50 +112,6 @@ class TestFormatEvent:
         parts = result.rstrip("\n").split("\t")
         assert parts == ["3.14", "12", "event", "reward", "20"]
 
-    def test_param_update_format(self) -> None:
-        msg: dict[str, Any] = {
-            "__msg_type__": "ParamUpdate",
-            "timestamp": 3.5,
-            "trial_number": 10,
-            "param": "hold_time",
-            "old_value": 0.5,
-            "new_value": 0.3,
-        }
-        result = DataLoggerProcess._format_event(msg)
-        assert result == "3.5\t10\tparam\thold_time\t0.5->0.3\n"
-
-    def test_param_update_columns_order(self) -> None:
-        """Verify exact tab-separated column order for ParamUpdate."""
-        msg: dict[str, Any] = {
-            "__msg_type__": "ParamUpdate",
-            "timestamp": 7.77,
-            "trial_number": 25,
-            "param": "reach_timeout",
-            "old_value": 5.0,
-            "new_value": 3.0,
-        }
-        result = DataLoggerProcess._format_event(msg)
-        assert result is not None
-        parts = result.rstrip("\n").split("\t")
-        assert len(parts) == 5
-        assert parts == ["7.77", "25", "param", "reach_timeout", "5.0->3.0"]
-
-    def test_param_update_string_values(self) -> None:
-        """ParamUpdate with non-numeric values formats correctly."""
-        msg: dict[str, Any] = {
-            "__msg_type__": "ParamUpdate",
-            "timestamp": 1.0,
-            "trial_number": 0,
-            "param": "some_mode",
-            "old_value": "easy",
-            "new_value": "hard",
-        }
-        result = DataLoggerProcess._format_event(msg)
-        assert result is not None
-        parts = result.rstrip("\n").split("\t")
-        assert parts[3] == "some_mode"
-        assert parts[4] == "easy->hard"
-
 
 # ---------------------------------------------------------------------------
 # TestWriteHapticSample
@@ -702,18 +658,20 @@ class TestFormatTrialResult:
             "block_number": 1,
             "outcome": "success",
             "condition": {"target_angle": 90},
+            "params": {"hold_time": 0.5},
             "extra_data": {"reaction_time": 0.45},
         }
         result = DataLoggerProcess._format_trial_result(msg)
         assert result is not None
         parts = result.rstrip("\n").split("\t")
-        assert len(parts) == 6
+        assert len(parts) == 7
         assert parts[0] == "5.5"
         assert parts[1] == "3"
         assert parts[2] == "1"
         assert parts[3] == "success"
         assert json.loads(parts[4]) == {"target_angle": 90}
-        assert json.loads(parts[5]) == {"reaction_time": 0.45}
+        assert json.loads(parts[5]) == {"hold_time": 0.5}
+        assert json.loads(parts[6]) == {"reaction_time": 0.45}
 
     def test_empty_extra_data(self) -> None:
         msg: dict[str, Any] = {
@@ -723,12 +681,13 @@ class TestFormatTrialResult:
             "block_number": 0,
             "outcome": "timeout",
             "condition": {},
+            "params": {},
             "extra_data": {},
         }
         result = DataLoggerProcess._format_trial_result(msg)
         assert result is not None
         parts = result.rstrip("\n").split("\t")
-        assert parts[5] == "{}"
+        assert parts[6] == "{}"
 
     def test_missing_field_returns_none(self) -> None:
         msg: dict[str, Any] = {
@@ -739,6 +698,18 @@ class TestFormatTrialResult:
         result = DataLoggerProcess._format_trial_result(msg)
         assert result is None
 
+    def test_missing_params_returns_none(self) -> None:
+        msg: dict[str, Any] = {
+            "__msg_type__": "TrialResult",
+            "timestamp": 1.0,
+            "trial_number": 0,
+            "block_number": 0,
+            "outcome": "success",
+            "condition": {},
+            "extra_data": {},
+        }
+        assert DataLoggerProcess._format_trial_result(msg) is None
+
     def test_columns_order(self) -> None:
         msg: dict[str, Any] = {
             "__msg_type__": "TrialResult",
@@ -747,12 +718,13 @@ class TestFormatTrialResult:
             "block_number": 5,
             "outcome": "success",
             "condition": {"id": 1},
+            "params": {"k": 2},
             "extra_data": {},
         }
         result = DataLoggerProcess._format_trial_result(msg)
         assert result is not None
         parts = result.rstrip("\n").split("\t")
-        assert parts == ["9.99", "47", "5", "success", '{"id":1}', "{}"]
+        assert parts == ["9.99", "47", "5", "success", '{"id":1}', '{"k":2}', "{}"]
 
     def test_nested_condition_json_encoded(self) -> None:
         msg: dict[str, Any] = {
@@ -762,6 +734,7 @@ class TestFormatTrialResult:
             "block_number": 0,
             "outcome": "success",
             "condition": {"target_angle": 90, "position": [0.08, 0.0]},
+            "params": {"spec": {"dist": "uniform", "low": 0.1, "high": 0.2}},
             "extra_data": {"trajectory": [[0.0, 0.0], [0.08, 0.0]]},
         }
         result = DataLoggerProcess._format_trial_result(msg)
@@ -769,7 +742,8 @@ class TestFormatTrialResult:
         parts = result.rstrip("\n").split("\t")
         parsed_condition = json.loads(parts[4])
         assert parsed_condition == {"target_angle": 90, "position": [0.08, 0.0]}
-        parsed_extra = json.loads(parts[5])
+        assert json.loads(parts[5]) == {"spec": {"dist": "uniform", "low": 0.1, "high": 0.2}}
+        parsed_extra = json.loads(parts[6])
         assert parsed_extra == {"trajectory": [[0.0, 0.0], [0.08, 0.0]]}
 
 
@@ -785,7 +759,7 @@ class TestOpenTrialsFile:
         f.close()
         content = trials_path.read_text()
         expected = (
-            "timestamp_s\ttrial_number\tblock_number\toutcome\tcondition\textra_data\n"
+            "timestamp_s\ttrial_number\tblock_number\toutcome\tcondition\tparams\textra_data\n"
         )
         assert content == expected
 
@@ -796,3 +770,184 @@ class TestOpenTrialsFile:
         f.close()
         lines = trials_path.read_text().strip().split("\n")
         assert len(lines) == 2  # header + 1 trial
+
+
+# ---------------------------------------------------------------------------
+# TestFormatParamUpdate / TestOpenParamsFile
+# ---------------------------------------------------------------------------
+
+
+def _param_msg(**overrides: Any) -> dict[str, Any]:
+    msg: dict[str, Any] = {
+        "__msg_type__": "ParamUpdate",
+        "timestamp": 3.5,
+        "trial_number": 10,
+        "param": "hold_time",
+        "old_value": 0.5,
+        "new_value": 0.3,
+    }
+    msg.update(overrides)
+    return msg
+
+
+class TestFormatParamUpdate:
+    def test_basic_format(self) -> None:
+        result = DataLoggerProcess._format_param_update(_param_msg())
+        assert result == "3.5\t10\thold_time\t0.5\t0.3\n"
+
+    def test_columns_order(self) -> None:
+        msg = _param_msg(
+            timestamp=7.77, trial_number=25, param="reach_timeout",
+            old_value=5.0, new_value=3.0,
+        )
+        result = DataLoggerProcess._format_param_update(msg)
+        assert result is not None
+        parts = result.rstrip("\n").split("\t")
+        assert parts == ["7.77", "25", "reach_timeout", "5.0", "3.0"]
+
+    def test_string_values_json_encoded(self) -> None:
+        msg = _param_msg(param="some_mode", old_value="easy", new_value="hard")
+        result = DataLoggerProcess._format_param_update(msg)
+        assert result is not None
+        parts = result.rstrip("\n").split("\t")
+        assert parts[2] == "some_mode"
+        assert json.loads(parts[3]) == "easy"
+        assert json.loads(parts[4]) == "hard"
+
+    def test_dict_values_round_trip(self) -> None:
+        old = {"dist": "uniform", "low": 0.1, "high": 0.2}
+        new = {"dist": "normal", "mean": 0.5, "sd": 0.05}
+        result = DataLoggerProcess._format_param_update(
+            _param_msg(old_value=old, new_value=new),
+        )
+        assert result is not None
+        parts = result.rstrip("\n").split("\t")
+        assert json.loads(parts[3]) == old
+        assert json.loads(parts[4]) == new
+
+    def test_awkward_strings_stay_on_one_row(self) -> None:
+        old = "a\tb\nc"
+        new = "x->y"
+        result = DataLoggerProcess._format_param_update(
+            _param_msg(old_value=old, new_value=new),
+        )
+        assert result is not None
+        assert result.count("\n") == 1
+        parts = result.rstrip("\n").split("\t")
+        assert len(parts) == 5
+        assert json.loads(parts[3]) == old
+        assert json.loads(parts[4]) == new
+
+    def test_missing_field_returns_none(self) -> None:
+        for field in ("timestamp", "trial_number", "param", "old_value", "new_value"):
+            msg = _param_msg()
+            del msg[field]
+            assert DataLoggerProcess._format_param_update(msg) is None, field
+
+    def test_param_update_not_formatted_as_event(self) -> None:
+        assert DataLoggerProcess._format_event(_param_msg()) is None
+
+
+class TestOpenParamsFile:
+    def test_header_written(self, tmp_path: Path) -> None:
+        params_path = tmp_path / "test_params.tsv"
+        f = DataLoggerProcess._open_params_file(params_path)
+        f.close()
+        assert params_path.read_text() == (
+            "timestamp_s\ttrial_number\tparam\told_value\tnew_value\n"
+        )
+
+
+# ---------------------------------------------------------------------------
+# Routing through a real DataLoggerProcess
+# ---------------------------------------------------------------------------
+
+
+class TestDataLoggerRouting:
+    def test_param_update_routed_to_params_file(self, tmp_path: Path) -> None:
+        import multiprocessing
+        import time
+
+        import zmq
+
+        from hapticore.core.config import ZMQConfig
+        from hapticore.core.messages import (
+            TOPIC_EVENT,
+            TOPIC_SESSION,
+            ParamUpdate,
+            SessionControl,
+            StateTransition,
+            serialize,
+        )
+        from hapticore.core.messaging import EventPublisher, make_ipc_address
+
+        (tmp_path / "behavior").mkdir()
+        zmq_config = ZMQConfig(
+            event_pub_address=make_ipc_address("dl_evt"),
+            haptic_state_address=make_ipc_address("dl_state"),
+        )
+        ready = multiprocessing.Event()
+        ctx = zmq.Context()
+        pub = EventPublisher(ctx, zmq_config.event_pub_address)
+        proc = DataLoggerProcess(tmp_path, "s", zmq_config, ready_event=ready)
+        behavior = tmp_path / "behavior"
+        events_path = behavior / "s_events.tsv"
+        params_path = behavior / "s_params.tsv"
+        sidecar_path = behavior / "s_haptic.json"
+
+        def wait_for(cond: Any, what: str, republish: Any = None) -> None:
+            deadline = time.monotonic() + 15.0
+            while not cond():
+                assert time.monotonic() < deadline, f"timed out waiting for {what}"
+                if republish is not None:
+                    republish()
+                time.sleep(0.02)
+
+        def msg(action: str) -> bytes:
+            return serialize(SessionControl(timestamp=0.0, action=action, params={}))
+
+        try:
+            proc.start()
+            assert ready.wait(10.0)
+            # start_recording is ignored while already recording, so republish
+            # until the files exist (PUB/SUB drops pre-connection messages).
+            wait_for(
+                lambda: events_path.exists() and params_path.exists(),
+                "recording files",
+                lambda: pub.publish(TOPIC_SESSION, msg("start_recording")),
+            )
+
+            transition = StateTransition(
+                timestamp=1.0, trial_number=3, new_state="reach",
+                previous_state="iti", trigger="go", event_code=5,
+            )
+            update = ParamUpdate(
+                timestamp=2.0, trial_number=4, param="hold_time",
+                old_value=0.5, new_value=0.3,
+            )
+
+            # The logger buffers rows until stop_recording flushes and closes
+            # the files, so don't poll the TSVs. The subscription is known to
+            # be connected (start_recording was received), and a single PUB
+            # socket preserves order, so both rows are processed before the
+            # stop. The sidecar is written after the files are closed.
+            pub.publish(TOPIC_EVENT, serialize(transition))
+            pub.publish(TOPIC_EVENT, serialize(update))
+            pub.publish(TOPIC_SESSION, msg("stop_recording"))
+            wait_for(sidecar_path.exists, "haptic sidecar")
+        finally:
+            proc.request_shutdown()
+            proc.join(5.0)
+            if proc.is_alive():
+                proc.terminate()
+            pub.close()
+            ctx.term()
+
+        events_text = events_path.read_text()
+        params_lines = params_path.read_text().splitlines()
+        assert "hold_time" not in events_text
+        assert "\treach\t" in events_text
+        assert params_lines[0] == (
+            "timestamp_s\ttrial_number\tparam\told_value\tnew_value"
+        )
+        assert params_lines[1] == "2.0\t4\thold_time\t0.5\t0.3"

@@ -115,6 +115,9 @@ class ParamUpdate:
     TaskController queues them and applies at the next trial boundary,
     then re-publishes on TOPIC_EVENT so the event stream records when
     each change actually took effect.
+
+    ``trial_number`` is the first trial that uses the new value.
+    DataLoggerProcess writes these to ``{session_id}_params.tsv``.
     """
 
     timestamp: float
@@ -150,8 +153,8 @@ class TrialResult:
     DataLoggerProcess routes these to a ``{session_id}_trials.tsv``
     file, providing incremental crash-safe trial logging.
 
-    The ``condition`` and ``extra_data`` fields are JSON-encoded
-    when written to TSV.
+    The ``condition``, ``params`` (the task parameter values the trial
+    used), and ``extra_data`` fields are JSON-encoded when written to TSV.
     """
 
     timestamp: float
@@ -159,6 +162,7 @@ class TrialResult:
     block_number: int
     outcome: str
     condition: dict[str, Any]
+    params: dict[str, Any]
     extra_data: dict[str, Any]
 
 

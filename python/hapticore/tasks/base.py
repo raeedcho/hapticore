@@ -29,6 +29,10 @@ class ParamSpec:
         unit: Physical unit string (e.g. "s", "m", "N/m").
         min: Inclusive lower bound (for numeric types).
         max: Inclusive upper bound (for numeric types).
+        randomizable: Whether an experiment config may set this parameter to a
+            per-trial distribution (ADR-018) instead of a scalar. Only ``int``
+            or ``float`` parameters (``bool`` does not count) that declare both
+            ``min`` and ``max`` may set it; anything else raises ``ValueError``.
     """
 
     type: type
@@ -37,6 +41,20 @@ class ParamSpec:
     unit: str = ""
     min: float | int | None = None
     max: float | int | None = None
+    randomizable: bool = False
+
+    def __post_init__(self) -> None:
+        if not self.randomizable:
+            return
+        if self.type not in (int, float):
+            raise ValueError(
+                f"randomizable ParamSpec must have type int or float, "
+                f"got {self.type.__name__}"
+            )
+        if self.min is None or self.max is None:
+            raise ValueError(
+                "randomizable ParamSpec must declare both min and max"
+            )
 
 
 class BaseTask(ABC):

@@ -30,7 +30,7 @@ import msgpack
 import pytest
 import zmq
 
-from hapticore.core.config import TeensyConfig
+from hapticore.core.config import RippleRecordingConfig, TeensyConfig
 from hapticore.core.messages import HapticState
 from hapticore.recording.xipppy_client import XipppyClient
 from hapticore.sync import protocol
@@ -190,7 +190,7 @@ def ripple() -> Generator[DiginRecorder, None, None]:
     Does not skip when xipppy is missing: ``XipppyClient.connect()`` raises an
     ImportError that says how to install it, and a bench run should fail loudly.
     """
-    client = XipppyClient(use_tcp=True)
+    client = XipppyClient(use_tcp=RippleRecordingConfig().use_tcp)
     client.connect()
     try:
         import xipppy  # noqa: PLC0415 — lazy by design

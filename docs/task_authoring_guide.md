@@ -230,7 +230,7 @@ The bounds are the safety net: every distribution's support must lie within `[mi
 
 ### Configure it in YAML
 
-In the experiment config, give the parameter a mapping with a `type` key instead of a scalar:
+In the experiment config, give the parameter a mapping with a `type` key instead of a scalar (below, a Cup Task config):
 
 ```yaml
 task:
@@ -255,7 +255,7 @@ task:
 | `truncated_exponential` | `scale`, `low`, `high` (the realized mean is below `low + scale`) |
 | `choice` | `values`, optional `weights` |
 
-The three continuous types apply only to `float` parameters. An `int` parameter accepts only `choice`. Malformed specs fail when the config loads. Specs that don't fit their parameter (not randomizable, wrong type, or outside `[min, max]`) fail when the task is set up at session start. The setup error names the parameter.
+The three continuous types apply only to `float` parameters. An `int` parameter accepts only `choice`. Malformed specs fail when the config loads. Specs that don't fit their parameter (not randomizable, wrong type, or outside `[min, max]`) fail when the task is set up at session start. Both kinds of error name the parameter.
 
 ### Merging across config layers
 

@@ -219,14 +219,14 @@ class DisplayConfig(BaseModel):
 class RippleRecordingConfig(BaseModel):
     """Ripple Grapevine recording-control settings.
 
-    Controls the xipppy TCP connection used to start and stop Trellis
+    Controls the xipppy connection used to start and stop Trellis
     recording via ``trial()`` and to read digital inputs (where the
     Teensy's event strobe and sync pulses land). Sync-pulse and event-code
     *generation* are the Teensy's responsibility (ADR-013); this config
     covers only the recording side.
     """
 
-    use_tcp: bool = True
+    use_tcp: bool = False
     operator_id: int = Field(
         default=129, ge=0, le=255,
         description="Trellis operator address (last octet of Trellis IPv4).",

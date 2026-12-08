@@ -25,7 +25,7 @@ class XipppyClient:
     def __init__(
         self,
         *,
-        use_tcp: bool = True,
+        use_tcp: bool = False,
         operator_id: int = 129,
         xipppy_module: ModuleType | None = None,
     ) -> None:
@@ -42,6 +42,8 @@ class XipppyClient:
         directly (not xipppy_open context manager) because the two-step
         connect sequence needs explicit error handling — if _open succeeds
         but add_operator fails, disconnect() must still call _close().
+        Raises ConnectionError if the processor can't be reached in the
+        configured mode; the original xipppy error is chained.
         """
         if self._connected:
             raise RuntimeError("XipppyClient is already connected")
@@ -59,7 +61,23 @@ class XipppyClient:
             self._xp = _xp
 
         assert self._xp is not None  # noqa: S101 — unreachable; narrows type
-        self._xp._open(use_tcp=self._use_tcp)
+        try:
+            self._xp._open(use_tcp=self._use_tcp)
+        except Exception as exc:
+            # xipppy's own error doesn't say why it failed (often just "Library
+            # already open or failed to initialize"), so say what to check.
+            try:
+                self._xp._close()  # best effort, so a retry starts clean
+            except Exception:
+                logger.exception("Failed to close xipppy after _open failure")
+            mode = "TCP" if self._use_tcp else "UDP"
+            raise ConnectionError(
+                f"Could not connect to the Ripple processor in {mode} mode: {exc}. "
+                "The processor, Trellis, and xipppy must all use the same network "
+                "mode, and xipppy's error does not say whether that is the problem. "
+                "Check the mode in Trellis's network settings and set "
+                "recording.ripple.use_tcp to match (UDP is Ripple's default)."
+            ) from exc
         self._connected = True
 
         if self._use_tcp:

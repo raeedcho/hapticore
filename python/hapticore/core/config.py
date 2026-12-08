@@ -226,7 +226,11 @@ class RippleRecordingConfig(BaseModel):
     covers only the recording side.
     """
 
-    use_tcp: bool = False
+    use_tcp: bool = Field(
+        default=False,
+        description="Connect in TCP mode. Must match the network mode of the Ripple "
+                    "processor and Trellis; UDP is Ripple's default.",
+    )
     operator_id: int = Field(
         default=129, ge=0, le=255,
         description="Trellis operator address (last octet of Trellis IPv4).",

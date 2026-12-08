@@ -238,7 +238,14 @@ task:
     hold_time: {type: uniform, low: 0.3, high: 0.7}
     preview_duration: {type: truncated_exponential, scale: 0.4, low: 0.5, high: 2.0}
     iti_duration: {type: truncated_normal, mean: 1.0, std: 0.2, low: 0.6, high: 1.4}
-    reward_ms: {type: choice, values: [80, 100, 120], weights: [1, 2, 1]}
+```
+
+The shipped tasks opt in only their timing parameters, so the block above applies to parameters they mark randomizable. A `choice` suits an `int` parameter that your own task marks randomizable. For example, if your task declares an `int` parameter `n_targets` with `randomizable=True` and `min`/`max` bounds, you could configure:
+
+```yaml
+task:
+  params:
+    n_targets: {type: choice, values: [2, 4, 8], weights: [1, 2, 1]}
 ```
 
 | `type` | Keys |
@@ -248,7 +255,7 @@ task:
 | `truncated_exponential` | `scale`, `low`, `high` (the realized mean is below `low + scale`) |
 | `choice` | `values`, optional `weights` |
 
-The three continuous types apply only to `float` parameters. An `int` parameter accepts only `choice`. Invalid specs fail when the session starts, and the error names the parameter.
+The three continuous types apply only to `float` parameters. An `int` parameter accepts only `choice`. Malformed specs fail when the config loads. Specs that don't fit their parameter (not randomizable, wrong type, or outside `[min, max]`) fail when the task is set up at session start. The setup error names the parameter.
 
 ### Merging across config layers
 

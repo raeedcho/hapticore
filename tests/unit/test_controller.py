@@ -1114,6 +1114,7 @@ class TestControllerDistributions:
             ("hold_time", {"type": "uniform", "low": 1.0, "high": 11.0}),  # above max
             ("hold_time", {"type": "choice", "values": [0.5, "a"]}),  # wrong type
             ("hold_time", {"type": "uniform", "low": 1.0}),  # malformed
+            ("count", {"type": "choice", "values": [1.5, 2.5]}),  # floats on int
         ],
     )
     def test_setup_rejects_invalid(self, name: str, value: dict[str, Any]) -> None:
@@ -1213,6 +1214,7 @@ class TestControllerDistributions:
             ("hold_time", {"type": "nope"}),
             ("timeout", {"type": "uniform", "low": 0.0, "high": 1.0}),
             ("count", {"type": "uniform", "low": 1.0, "high": 2.0}),
+            ("count", {"type": "choice", "values": [1.5, 2.5]}),  # floats on int
         ],
     )
     def test_invalid_update_ignored(self, param: str, bad: dict[str, Any]) -> None:

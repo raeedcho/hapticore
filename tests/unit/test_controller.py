@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import random
 import time
 from typing import Any
 
+import msgpack
 import pytest
 import zmq
 
@@ -947,3 +949,286 @@ class TestControllerParamUpdates:
             controller.teardown()
             pub.close()
             ctx.term()
+
+
+# ---------------------------------------------------------------------------
+# Per-trial parameter distributions (ADR-018)
+# ---------------------------------------------------------------------------
+
+
+class DistTestTask(TimerTestTask):
+    """Task with randomizable float/int parameters; records every read."""
+
+    PARAMS = {
+        "hold_time": ParamSpec(
+            type=float, default=0.5, unit="s", min=0.0, max=10.0, randomizable=True,
+        ),
+        "count": ParamSpec(
+            type=int, default=2, min=1, max=10, randomizable=True,
+        ),
+        "timeout": ParamSpec(type=float, default=2.0, unit="s", min=0.0, max=5.0),
+    }
+    TRANSITIONS = [
+        *SimpleTestTask.TRANSITIONS,
+        {"trigger": "retry", "source": "active", "dest": "active"},
+    ]
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.trial_start_reads: list[dict[str, Any]] = []
+        self.active_reads: list[float] = []
+
+    def on_trial_start(self, condition: dict[str, Any]) -> None:
+        super().on_trial_start(condition)
+        self.trial_start_reads.append(dict(self.params))
+
+    def on_enter_active(self, event: Any = None) -> None:
+        self.active_reads.append(self.params["hold_time"])
+        super().on_enter_active(event)
+
+
+class _StubPublisher:
+    """Captures published messages without any sockets."""
+
+    def __init__(self) -> None:
+        self.messages: list[tuple[str, Any]] = []
+
+    def publish(self, topic: str, payload: bytes) -> None:
+        self.messages.append((topic, msgpack.unpackb(payload, raw=False)))
+
+    def param_updates(self) -> list[Any]:
+        return [
+            m for t, m in self.messages
+            if t == TOPIC_EVENT and m.get("__msg_type__") == "ParamUpdate"
+        ]
+
+
+def _make_dist_controller(
+    task: BaseTask,
+    params: dict[str, Any] | None = None,
+    seed: int | None = None,
+    num_trials: int = 8,
+) -> tuple[TaskController, _StubPublisher]:
+    publisher = _StubPublisher()
+    controller = TaskController(
+        task=task,
+        haptic=MockHapticInterface(),
+        display=MockDisplay(),
+        sync=MockSync(),
+        audio=MockAudio(),
+        event_publisher=publisher,  # type: ignore[arg-type]
+        trial_manager=TrialManager(
+            conditions=[{"target_id": i} for i in range(num_trials)],
+            block_size=num_trials,
+            num_blocks=1,
+            randomization="sequential",
+        ),
+        params=params,
+        poll_rate_hz=1000.0,
+        param_rng=random.Random(seed) if seed is not None else None,
+    )
+    return controller, publisher
+
+
+def _run_to_end(controller: TaskController) -> None:
+    assert controller.start_first_trial()
+    deadline = time.monotonic() + 30.0
+    while controller.tick():
+        assert time.monotonic() < deadline, "session did not finish"
+        time.sleep(0.0005)
+
+
+_UNIFORM = {"type": "uniform", "low": 0.2, "high": 0.8}
+
+
+class TestControllerDistributions:
+    def test_per_trial_draws_within_bounds_and_vary(self) -> None:
+        task = DistTestTask()
+        controller, _ = _make_dist_controller(task, {"hold_time": _UNIFORM}, seed=1)
+        controller.setup()
+        try:
+            _run_to_end(controller)
+        finally:
+            controller.teardown()
+        values = [r["hold_time"] for r in task.trial_start_reads]
+        assert len(values) == 8
+        assert all(0.2 <= v <= 0.8 for v in values)
+        assert len(set(values)) > 1
+
+    def test_value_frozen_within_trial_and_across_state_reentry(self) -> None:
+        task = DistTestTask()
+        controller, _ = _make_dist_controller(task, {"hold_time": _UNIFORM}, seed=2)
+        controller.setup()
+        try:
+            assert controller.start_first_trial()
+            first = task.params["hold_time"]
+            assert task.active_reads == [first]
+            task.trigger("retry")  # re-enter 'active'
+            assert task.active_reads == [first, first]
+            assert task.params["hold_time"] == first
+        finally:
+            controller.teardown()
+
+    def test_same_seed_same_draws(self) -> None:
+        runs = []
+        for _ in range(2):
+            task = DistTestTask()
+            controller, _ = _make_dist_controller(
+                task, {"hold_time": _UNIFORM}, seed=99, num_trials=4,
+            )
+            controller.setup()
+            try:
+                _run_to_end(controller)
+            finally:
+                controller.teardown()
+            runs.append([r["hold_time"] for r in task.trial_start_reads])
+        assert runs[0] == runs[1]
+
+    def test_default_before_first_trial(self) -> None:
+        task = DistTestTask()
+        controller, _ = _make_dist_controller(task, {"hold_time": _UNIFORM}, seed=3)
+        controller.setup()
+        try:
+            assert task.params["hold_time"] == 0.5
+        finally:
+            controller.teardown()
+
+    def test_constants_not_redrawn(self) -> None:
+        task = DistTestTask()
+        controller, _ = _make_dist_controller(
+            task, {"hold_time": _UNIFORM, "timeout": 1.5}, seed=4,
+        )
+        controller.setup()
+        try:
+            _run_to_end(controller)
+        finally:
+            controller.teardown()
+        assert {r["timeout"] for r in task.trial_start_reads} == {1.5}
+
+    @pytest.mark.parametrize(
+        ("name", "value"),
+        [
+            ("timeout", {"type": "uniform", "low": 0.0, "high": 1.0}),  # not randomizable
+            ("count", {"type": "uniform", "low": 1.0, "high": 3.0}),  # continuous on int
+            ("hold_time", {"type": "uniform", "low": -1.0, "high": 1.0}),  # below min
+            ("hold_time", {"type": "uniform", "low": 1.0, "high": 11.0}),  # above max
+            ("hold_time", {"type": "choice", "values": [0.5, "a"]}),  # wrong type
+            ("hold_time", {"type": "uniform", "low": 1.0}),  # malformed
+        ],
+    )
+    def test_setup_rejects_invalid(self, name: str, value: dict[str, Any]) -> None:
+        controller, _ = _make_dist_controller(DistTestTask(), {name: value})
+        with pytest.raises(ValueError, match=name):
+            controller.setup()
+
+    def test_choice_on_int_param_yields_ints(self) -> None:
+        task = DistTestTask()
+        spec = {"type": "choice", "values": [2, 4, 6]}
+        controller, _ = _make_dist_controller(task, {"count": spec}, seed=5)
+        controller.setup()
+        try:
+            _run_to_end(controller)
+        finally:
+            controller.teardown()
+        counts = [r["count"] for r in task.trial_start_reads]
+        assert all(type(c) is int and c in (2, 4, 6) for c in counts)
+        assert len(set(counts)) > 1
+
+    def test_choice_on_float_param_yields_floats(self) -> None:
+        task = DistTestTask()
+        spec = {"type": "choice", "values": [1, 2]}
+        controller, _ = _make_dist_controller(task, {"hold_time": spec}, seed=5)
+        controller.setup()
+        try:
+            _run_to_end(controller)
+        finally:
+            controller.teardown()
+        assert all(type(r["hold_time"]) is float for r in task.trial_start_reads)
+
+    def test_configured_params_returns_spec_not_draw(self) -> None:
+        task = DistTestTask()
+        spec = {"type": "choice", "values": [2, 4]}
+        controller, _ = _make_dist_controller(
+            task, {"hold_time": _UNIFORM, "count": spec}, seed=6,
+        )
+        controller.setup()
+        try:
+            assert controller.start_first_trial()
+            configured = controller.configured_params
+            assert configured["hold_time"] == _UNIFORM
+            assert configured["count"] == spec  # no 'weights': None
+            assert configured["timeout"] == 2.0
+            configured["timeout"] = 99.0  # a fresh dict each time
+            assert controller.configured_params["timeout"] == 2.0
+        finally:
+            controller.teardown()
+
+    def test_valid_update_switches_scalar_to_distribution(self) -> None:
+        task = DistTestTask()
+        controller, pub = _make_dist_controller(task, {"hold_time": 0.4}, seed=7)
+        controller.setup()
+        try:
+            assert controller.start_first_trial()
+            assert task.params["hold_time"] == 0.4
+            controller._pending_param_updates.append(ParamUpdate(
+                timestamp=time.monotonic(), trial_number=0, param="hold_time",
+                old_value=0.4, new_value=_UNIFORM,
+            ))
+            # Not applied mid-trial.
+            assert task.params["hold_time"] == 0.4
+            while controller.tick() and controller.trial_manager.current_trial < 2:
+                time.sleep(0.0005)
+        finally:
+            controller.teardown()
+        (applied,) = pub.param_updates()
+        assert applied["old_value"] == 0.4
+        assert applied["new_value"] == _UNIFORM
+        assert controller.configured_params["hold_time"] == _UNIFORM
+        later = [r["hold_time"] for r in task.trial_start_reads[1:]]
+        assert later and all(0.2 <= v <= 0.8 for v in later)
+
+    def test_update_from_distribution_to_scalar_takes_effect(self) -> None:
+        task = DistTestTask()
+        controller, pub = _make_dist_controller(task, {"hold_time": _UNIFORM}, seed=8)
+        controller.setup()
+        try:
+            assert controller.start_first_trial()
+            controller._pending_param_updates.append(ParamUpdate(
+                timestamp=time.monotonic(), trial_number=0, param="hold_time",
+                old_value=_UNIFORM, new_value=0.25,
+            ))
+            while controller.tick() and controller.trial_manager.current_trial < 1:
+                time.sleep(0.0005)
+        finally:
+            controller.teardown()
+        assert task.trial_start_reads[1]["hold_time"] == 0.25
+        (applied,) = pub.param_updates()
+        assert applied["old_value"] == _UNIFORM
+        assert applied["new_value"] == 0.25
+
+    @pytest.mark.parametrize(
+        ("param", "bad"),
+        [
+            ("hold_time", {"type": "uniform", "low": 0.0, "high": 99.0}),
+            ("hold_time", {"type": "nope"}),
+            ("timeout", {"type": "uniform", "low": 0.0, "high": 1.0}),
+            ("count", {"type": "uniform", "low": 1.0, "high": 2.0}),
+        ],
+    )
+    def test_invalid_update_ignored(self, param: str, bad: dict[str, Any]) -> None:
+        task = DistTestTask()
+        controller, pub = _make_dist_controller(task, seed=9)
+        controller.setup()
+        try:
+            assert controller.start_first_trial()
+            before = controller.configured_params
+            controller._pending_param_updates.append(ParamUpdate(
+                timestamp=time.monotonic(), trial_number=0, param=param,
+                old_value=before[param], new_value=bad,
+            ))
+            while controller.tick() and controller.trial_manager.current_trial < 1:
+                time.sleep(0.0005)
+        finally:
+            controller.teardown()
+        assert controller.configured_params == before
+        assert pub.param_updates() == []

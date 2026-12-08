@@ -17,7 +17,7 @@ from PyQt6.QtWidgets import (
 )
 
 from hapticore.session import SessionManager
-from hapticore.tasks.base import BaseTask
+from hapticore.tasks.controller import TaskController
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +31,7 @@ class RecordingPanel(QWidget):
         super().__init__(parent)
 
         self._session: SessionManager | None = None
-        self._task: BaseTask | None = None
+        self._controller: TaskController | None = None
         self._trials_running: bool = False
         self._logger_death_reported: bool = False
 
@@ -93,13 +93,13 @@ class RecordingPanel(QWidget):
     # ------------------------------------------------------------------
 
     def set_session(
-        self, session: SessionManager | None, task: BaseTask | None,
+        self, session: SessionManager | None, controller: TaskController | None,
     ) -> None:
-        """Bind or unbind the active session and task."""
+        """Bind or unbind the active session and task controller."""
         self._logger_timer.stop()
         self._logger_death_reported = False
         self._session = session
-        self._task = task
+        self._controller = controller
         self._trials_running = False
         self._segment_list.clear()
         self._label_input.clear()
@@ -154,7 +154,7 @@ class RecordingPanel(QWidget):
             return
         label = self._label_input.text().strip() or None
         active_params: dict[str, Any] | None = (
-            dict(self._task.params) if self._task is not None else None
+            self._controller.configured_params if self._controller is not None else None
         )
         try:
             self._session.start_recording(

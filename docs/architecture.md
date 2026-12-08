@@ -199,7 +199,7 @@ For tasks using PhysicsField (Tetris, air hockey, rod navigation), the display p
 ### BaseTask structure
 
 Every task is a Python class that declares:
-- `PARAMS`: dict of parameter specifications (type, default, range, unit)
+- `PARAMS`: dict of parameter specifications (type, default, range, unit, and `randomizable` for parameters a config may vary per trial; see [ADR-018](adr/018-per-trial-parameter-distributions.md))
 - `STATES`: list of state names
 - `TRANSITIONS`: list of transition dicts in `transitions` library format
 - `HARDWARE`: dict mapping logical names to Protocol types

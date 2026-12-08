@@ -70,10 +70,11 @@ def _run(args: argparse.Namespace) -> None:
                 trial_manager=session.trial_manager,
                 params=param_overrides or None,
                 poll_rate_hz=1000.0,
+                param_rng=session.param_rng,
             )
             try:
                 controller.setup()
-                session.start_recording(active_params=dict(task.params))
+                session.start_recording(active_params=controller.configured_params)
                 controller.run()
             finally:
                 session.stop_recording()

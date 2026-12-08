@@ -44,11 +44,13 @@ class CupTask(BaseTask):
             description="Height of rectangular targets",
         ),
         "hold_time": ParamSpec(
-            type=float, default=0.5, unit="s",
+            type=float, default=0.5, unit="s", min=0.0, max=10.0,
+            randomizable=True,
             description="Required hold duration at left and right targets",
         ),
         "preview_duration": ParamSpec(
-            type=float, default=1.0, unit="s",
+            type=float, default=1.0, unit="s", min=0.0, max=10.0,
+            randomizable=True,
             description="Duration cup-ball preview is shown before go cue",
         ),
         "reach_timeout": ParamSpec(
@@ -60,7 +62,8 @@ class CupTask(BaseTask):
             description="Time to remain in spill state before starting next trial",
         ),
         "iti_duration": ParamSpec(
-            type=float, default=1.0, unit="s",
+            type=float, default=1.0, unit="s", min=0.0, max=30.0,
+            randomizable=True,
             description="Inter-trial interval duration",
         ),
         "pendulum_length": ParamSpec(
@@ -96,7 +99,7 @@ class CupTask(BaseTask):
             description="Stiffness of the coupling spring between cup and hand",
         ),
         "coupling_damping": ParamSpec(
-            type=float, default=20.0, unit="N·s/m", min=0.0, max=100.0,
+            type=float, default=20.0, unit="N·s/m", min=0.0, max=50.0,
             description="Damping of the coupling spring between cup and hand",
         ),
         "channel_stiffness": ParamSpec(

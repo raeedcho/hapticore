@@ -29,7 +29,8 @@ class TemplateTask(BaseTask):
     # Each parameter has a type, default value, optional bounds and units.
     PARAMS = {
         "hold_time": ParamSpec(
-            type=float, default=0.5, unit="s",
+            type=float, default=0.5, unit="s", min=0.0, max=10.0,
+            randomizable=True,
             description="Duration the subject must hold in the target",
         ),
         "timeout": ParamSpec(

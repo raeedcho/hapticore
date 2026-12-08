@@ -55,7 +55,7 @@ All distribution parameters use the task parameter's own unit: SI, with meters f
 
 Validation rules for the specs themselves:
 
-- Numbers: `low < high`, `std > 0`, `scale > 0`, and every number is finite.
+- Numbers: `low < high`, `std > 0`, `scale > 0`. Every number's magnitude is at most 1e300, and `std`, `scale`, and `weights` are at least 1e-300 (numerical limits that keep the samplers' arithmetic finite).
 - `choice`: at least two values, no booleans, and one positive weight per value if weights are given.
 - Unknown keys are rejected.
 

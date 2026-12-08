@@ -9,17 +9,19 @@ Load from YAML with load_config().
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal, Self
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 from pydantic_settings import (
     BaseSettings,
     CliSettingsSource,
     SettingsConfigDict,
     YamlConfigSettingsSource,
 )
+
+from hapticore.core.distributions import parse_distribution
 
 
 class ZMQConfig(BaseModel):
@@ -287,6 +289,33 @@ class TaskConfig(BaseModel):
         description="Session seed. None means SessionManager draws one from OS "
                     "entropy and records it in the receipts' config_snapshot.",
     )
+
+    @field_validator("params")
+    @classmethod
+    def _check_distribution_specs(cls, params: dict[str, Any]) -> dict[str, Any]:
+        """Validate every mapping-valued param as a distribution (ADR-018).
+
+        Valid specs stay plain dicts so the config remains JSON-native.
+        """
+        for name, value in params.items():
+            if not isinstance(value, Mapping):
+                continue
+            try:
+                parse_distribution(value)
+            except ValidationError as exc:
+                details = "; ".join(
+                    f"{'.'.join(str(p) for p in err['loc']) or 'spec'}: {err['msg']}"
+                    for err in exc.errors(include_url=False)
+                )
+                raise ValueError(
+                    f"task.params.{name} is not a valid distribution spec: "
+                    f"{details}. Config layers merge mappings key by key, so "
+                    f"some keys of this spec may come from a lower layer (for "
+                    f"example, an inherited key the new type doesn't accept, "
+                    f"inherited weights that no longer match an overridden "
+                    f"values, or an overridden high below an inherited low)."
+                ) from exc
+        return params
 
 
 class EventCodeMap(BaseModel):

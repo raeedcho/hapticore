@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+import pytest
+
 from hapticore.tasks.base import BaseTask, ParamSpec
 
 
@@ -48,6 +50,30 @@ class TestParamSpec:
         assert spec.unit == ""
         assert spec.min is None
         assert spec.max is None
+
+    def test_randomizable_defaults_false(self) -> None:
+        assert ParamSpec(type=float, default=0.5).randomizable is False
+
+    @pytest.mark.parametrize("typ", [int, float])
+    def test_randomizable_numeric_with_bounds(self, typ: type) -> None:
+        spec = ParamSpec(type=typ, default=1, min=0, max=5, randomizable=True)
+        assert spec.randomizable is True
+
+    @pytest.mark.parametrize("typ", [bool, str])
+    def test_randomizable_rejects_non_numeric_type(self, typ: type) -> None:
+        with pytest.raises(ValueError, match="int or float"):
+            ParamSpec(type=typ, default=typ(), min=0, max=1, randomizable=True)
+
+    @pytest.mark.parametrize(
+        "bounds", [{}, {"min": 0.0}, {"max": 1.0}]
+    )
+    def test_randomizable_requires_min_and_max(self, bounds: dict[str, float]) -> None:
+        with pytest.raises(ValueError, match="min and max"):
+            ParamSpec(type=float, default=0.5, randomizable=True, **bounds)
+
+    def test_non_randomizable_needs_no_bounds(self) -> None:
+        ParamSpec(type=str, default="a")
+        ParamSpec(type=bool, default=False)
 
     def test_frozen(self) -> None:
         spec = ParamSpec(type=float, default=0.5)

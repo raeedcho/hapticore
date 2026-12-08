@@ -587,3 +587,121 @@ class TestFalconConfigs:
             "task.params was replaced rather than merged — the override layer "
             "dropped params set only by center_out.yaml"
         )
+
+
+class TestTaskParamDistributions:
+    """Distribution specs under task.params, loaded through load_config()."""
+
+    @staticmethod
+    def _layer(tmp_path: Path, name: str, params_yaml: str) -> Path:
+        path = tmp_path / name
+        path.write_text(
+            "experiment_name: dist_test\n"
+            "subject: {subject_id: test_monkey}\n"
+            "task:\n"
+            "  task_class: hapticore.tasks.center_out.CenterOutTask\n"
+            "  params:\n" + params_yaml
+        )
+        return path
+
+    def test_invalid_spec_fails_at_load_naming_param(self, tmp_path: Path) -> None:
+        path = self._layer(
+            tmp_path, "a.yaml", "    hold_time: {type: uniform, low: 1.0, high: 0.5}\n"
+        )
+        with pytest.raises(ValidationError) as excinfo:
+            load_config(path)
+        message = str(excinfo.value)
+        assert "task.params.hold_time" in message
+        assert "key by key" in message
+
+    def test_unknown_type_fails_at_load(self, tmp_path: Path) -> None:
+        path = self._layer(
+            tmp_path, "a.yaml", "    hold_time: {type: gaussian, low: 0.1}\n"
+        )
+        with pytest.raises(ValidationError, match=r"task\.params\.hold_time"):
+            load_config(path)
+
+    def test_valid_spec_stays_plain_dict(self, tmp_path: Path) -> None:
+        path = self._layer(
+            tmp_path,
+            "a.yaml",
+            "    hold_time: {type: uniform, low: 0.3, high: 0.7}\n"
+            "    reach_time: 1.5\n",
+        )
+        config = load_config(path)
+        spec = {"type": "uniform", "low": 0.3, "high": 0.7}
+        assert type(config.task.params["hold_time"]) is dict
+        assert config.task.params["hold_time"] == spec
+        assert config.task.params["reach_time"] == 1.5
+        dumped = config.model_dump(mode="json")
+        assert dumped["task"]["params"]["hold_time"] == spec
+
+    def test_override_of_only_high_keeps_rest_of_lower_layer(
+        self, tmp_path: Path
+    ) -> None:
+        base = self._layer(
+            tmp_path, "base.yaml", "    hold_time: {type: uniform, low: 0.3, high: 0.7}\n"
+        )
+        over = self._layer(tmp_path, "over.yaml", "    hold_time: {high: 0.9}\n")
+        config = load_config(base, over)
+        assert config.task.params["hold_time"] == {
+            "type": "uniform", "low": 0.3, "high": 0.9,
+        }
+
+    def test_override_high_below_inherited_low_fails(self, tmp_path: Path) -> None:
+        base = self._layer(
+            tmp_path, "base.yaml", "    hold_time: {type: uniform, low: 0.3, high: 0.7}\n"
+        )
+        over = self._layer(tmp_path, "over.yaml", "    hold_time: {high: 0.1}\n")
+        with pytest.raises(ValidationError, match=r"task\.params\.hold_time"):
+            load_config(base, over)
+
+    def test_type_change_with_valid_inherited_keys_loads(self, tmp_path: Path) -> None:
+        base = self._layer(
+            tmp_path, "base.yaml", "    hold_time: {type: uniform, low: 0.3, high: 0.7}\n"
+        )
+        over = self._layer(
+            tmp_path,
+            "over.yaml",
+            "    hold_time: {type: truncated_normal, mean: 0.5, std: 0.1}\n",
+        )
+        config = load_config(base, over)
+        assert config.task.params["hold_time"] == {
+            "type": "truncated_normal", "mean": 0.5, "std": 0.1,
+            "low": 0.3, "high": 0.7,
+        }
+
+    def test_type_change_leaving_invalid_key_fails_with_hint(
+        self, tmp_path: Path
+    ) -> None:
+        base = self._layer(
+            tmp_path,
+            "base.yaml",
+            "    hold_time: {type: truncated_normal, mean: 0.5, std: 0.1, "
+            "low: 0.3, high: 0.7}\n",
+        )
+        over = self._layer(
+            tmp_path, "over.yaml", "    hold_time: {type: uniform, low: 0.2, high: 0.8}\n"
+        )
+        with pytest.raises(ValidationError) as excinfo:
+            load_config(base, over)
+        message = str(excinfo.value)
+        assert "task.params.hold_time" in message
+        assert "key by key" in message
+        assert "mean" in message
+
+    def test_scalar_replaces_spec(self, tmp_path: Path) -> None:
+        base = self._layer(
+            tmp_path, "base.yaml", "    hold_time: {type: uniform, low: 0.3, high: 0.7}\n"
+        )
+        over = self._layer(tmp_path, "over.yaml", "    hold_time: 0.5\n")
+        assert load_config(base, over).task.params["hold_time"] == 0.5
+
+    def test_spec_replaces_scalar(self, tmp_path: Path) -> None:
+        base = self._layer(tmp_path, "base.yaml", "    hold_time: 0.5\n")
+        over = self._layer(
+            tmp_path, "over.yaml", "    hold_time: {type: uniform, low: 0.3, high: 0.7}\n"
+        )
+        assert load_config(base, over).task.params["hold_time"] == {
+            "type": "uniform", "low": 0.3, "high": 0.7,
+        }

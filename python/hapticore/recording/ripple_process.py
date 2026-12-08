@@ -25,6 +25,7 @@ import zmq
 
 from hapticore.core.config import RippleRecordingConfig, ZMQConfig
 from hapticore.core.messages import TOPIC_SESSION
+from hapticore.core.process_watchdog import start_parent_watchdog
 from hapticore.recording.xipppy_client import XipppyClient
 
 logger = logging.getLogger(__name__)
@@ -71,6 +72,8 @@ class RippleProcess(multiprocessing.Process):
 
     def run(self) -> None:
         """Entry point in child process."""
+        start_parent_watchdog(self._shutdown)
+
         signal.signal(signal.SIGINT, signal.SIG_IGN)
 
         client = XipppyClient(

@@ -226,8 +226,9 @@ class SessionManager:
         5. Enter hardware factories (haptic, display, sync) via ExitStack.
         6. If config.recording.ripple is not None: start RippleProcess
            with ready_event, wait with polling loop, ZMQ grace period.
-        7. If config.recording.data_logging_enabled: start DataLoggerProcess
-           with ready_event, wait with polling loop, ZMQ grace period.
+        7. (Data logging has no session-long process: each recording
+           segment starts its own DataLoggerProcess in start_recording(),
+           and stop_recording() stops it.)
         8. Record session start time.
         """
         # Validate backend compatibility before launching anything.
@@ -498,6 +499,18 @@ class SessionManager:
 
         seg = self._current_segment
 
+        # Capture the logger's state before stopping it, so a logger that
+        # died mid-segment is recorded in the receipt.
+        logger_alive = self.data_logger_alive
+        logger_exit_code: int | None = None
+        if logger_alive is False and self._data_logger_proc is not None:
+            logger_exit_code = self._data_logger_proc.exitcode
+            logger.error(
+                "DataLoggerProcess exited during segment %s (exit code: %s); "
+                "behavior files for this segment may be incomplete.",
+                seg.label, logger_exit_code,
+            )
+
         self._publish_session("stop_recording")
         self._publish_session("stop_camera_trigger")
         self._publish_session("stop_sync")
@@ -508,7 +521,9 @@ class SessionManager:
 
         # Write segment receipt before stopping DataLoggerProcess
         try:
-            self._write_segment_receipt(end_utc, end_trial)
+            self._write_segment_receipt(
+                end_utc, end_trial, logger_alive, logger_exit_code,
+            )
         except Exception:
             logger.exception("Failed to write segment receipt")
 
@@ -532,6 +547,21 @@ class SessionManager:
     def session_dir(self) -> Path | None:
         """The current session directory, or None if start() hasn't been called."""
         return self._session_dir
+
+    @property
+    def data_logger_alive(self) -> bool | None:
+        """Whether the current segment's logger process is still running.
+
+        ``None`` when no segment is recording or data logging is disabled.
+        """
+        if self._current_segment is None:
+            return None
+        if not self._config.recording.data_logging_enabled:
+            return None
+        proc = self._data_logger_proc
+        if proc is None or not self._data_logger_started:
+            return None
+        return proc.is_alive()
 
     @property
     def is_recording(self) -> bool:
@@ -1007,7 +1037,11 @@ class SessionManager:
         }
 
     def _write_segment_receipt(
-        self, end_utc: datetime.datetime, end_trial: int,
+        self,
+        end_utc: datetime.datetime,
+        end_trial: int,
+        data_logger_alive: bool | None = None,
+        data_logger_exit_code: int | None = None,
     ) -> None:
         """Write segment_receipt.json to the current segment directory.
 
@@ -1026,6 +1060,11 @@ class SessionManager:
         and is not duplicated here. To reconstruct the parameter history
         of the segment: start with active_params, then apply the
         params.tsv rows in order.
+
+        ``data_logger_alive`` is the logger's state captured before it was
+        stopped: it becomes ``recording.data_logger_complete`` (``None``
+        if data logging is disabled), and ``data_logger_exit_code`` is
+        recorded only if the logger had already exited.
         """
         seg = self._current_segment
         if seg is None or self._session_id is None:
@@ -1044,6 +1083,8 @@ class SessionManager:
             "recording": {
                 "data_logging_enabled": self._config.recording.data_logging_enabled,
                 "trellis_file_name_base": seg.trellis_file_name_base,
+                "data_logger_complete": data_logger_alive,
+                "data_logger_exit_code": data_logger_exit_code,
             },
             "hardware": self._build_hardware_info(),
         })

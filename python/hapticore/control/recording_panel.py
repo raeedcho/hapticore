@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -20,6 +21,8 @@ from hapticore.tasks.base import BaseTask
 
 logger = logging.getLogger(__name__)
 
+_LOGGER_CHECK_INTERVAL_MS = 1000
+
 
 class RecordingPanel(QWidget):
     """Widget for managing recording segment lifecycle."""
@@ -30,6 +33,7 @@ class RecordingPanel(QWidget):
         self._session: SessionManager | None = None
         self._task: BaseTask | None = None
         self._trials_running: bool = False
+        self._logger_death_reported: bool = False
 
         layout = QVBoxLayout(self)
 
@@ -79,6 +83,11 @@ class RecordingPanel(QWidget):
         self._start_btn.clicked.connect(self._on_start_recording)
         self._stop_btn.clicked.connect(self._on_stop_recording)
 
+        # While recording, check once a second that the behavior logger lives.
+        self._logger_timer = QTimer(self)
+        self._logger_timer.setInterval(_LOGGER_CHECK_INTERVAL_MS)
+        self._logger_timer.timeout.connect(self._check_data_logger)
+
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
@@ -87,6 +96,8 @@ class RecordingPanel(QWidget):
         self, session: SessionManager | None, task: BaseTask | None,
     ) -> None:
         """Bind or unbind the active session and task."""
+        self._logger_timer.stop()
+        self._logger_death_reported = False
         self._session = session
         self._task = task
         self._trials_running = False
@@ -121,6 +132,22 @@ class RecordingPanel(QWidget):
         )
         self._warning_label.setVisible(show)
 
+    def _check_data_logger(self) -> None:
+        """Flag a dead behavior logger; never stops recording itself."""
+        if self._session is None or not self._session.is_recording:
+            return
+        if self._session.data_logger_alive is not False:
+            return
+        self._status_label.setText(
+            "Error: behavior logger stopped. Stop recording and restart it."
+        )
+        if not self._logger_death_reported:
+            self._logger_death_reported = True
+            logger.error(
+                "Behavior logger stopped during recording; "
+                "stop recording and start a new segment."
+            )
+
     def _on_start_recording(self) -> None:
         """Start a new recording segment."""
         if self._session is None:
@@ -141,6 +168,8 @@ class RecordingPanel(QWidget):
         self._label_input.setEnabled(False)
         segment_label = self._session.current_segment_label or "unknown"
         self._status_label.setText(f"Recording: {segment_label}")
+        self._logger_death_reported = False
+        self._logger_timer.start()
         self._update_warning()
 
     def _on_stop_recording(self) -> None:
@@ -153,6 +182,7 @@ class RecordingPanel(QWidget):
             logger.exception("Error stopping recording")
             self._status_label.setText("Error: failed to stop recording (see log)")
             return
+        self._logger_timer.stop()
         self._start_btn.setEnabled(True)
         self._stop_btn.setEnabled(False)
         self._label_input.setEnabled(True)

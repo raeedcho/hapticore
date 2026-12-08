@@ -151,7 +151,9 @@ class TrialResult:
 
     Published by BaseTask.log_trial() after each completed trial.
     DataLoggerProcess routes these to a ``{session_id}_trials.tsv``
-    file, providing incremental crash-safe trial logging.
+    file. Each row is flushed to the OS as it is written, so a crash of
+    a hapticore process loses no logged rows. Power loss can still lose
+    rows the OS has not yet written to disk.
 
     The ``condition``, ``params`` (the task parameter values the trial
     used), and ``extra_data`` fields are JSON-encoded when written to TSV.

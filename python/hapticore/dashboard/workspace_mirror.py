@@ -21,6 +21,7 @@ import zmq
 from hapticore.core.config import DashboardConfig, DisplayConfig, ZMQConfig
 from hapticore.core.messages import TOPIC_DISPLAY, TOPIC_STATE
 from hapticore.core.messaging import drain_sub_messages
+from hapticore.core.process_watchdog import start_parent_watchdog
 from hapticore.dashboard import SpawnProcess, _spawn_ctx
 
 if TYPE_CHECKING:
@@ -68,6 +69,8 @@ class WorkspaceMirrorProcess(SpawnProcess):
 
     def run(self) -> None:
         """Entry point executed in the child process."""
+        start_parent_watchdog(self._shutdown)
+
         # Disable pyglet's shadow window on Linux (same reason as DisplayProcess).
         if sys.platform == "linux":
             os.environ["PYGLET_SHADOW_WINDOW"] = "0"

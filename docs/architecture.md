@@ -235,6 +235,8 @@ Offline alignment extracts sync edges from each system (emitted by the Teensy sy
     └── sync/                 # extracted sync edges, *_sync_edges.tsv (planned)
 ```
 
+**After a crash.** In every case, a segment keeps each TSV row written before the crash (rows are line-buffered), and `haptic.bin` minus at most its last buffer. If the main process died, its child processes notice within about a second and shut down through their normal paths, so the logger's files are closed and its sidecar is written; neither `segment_receipt.json` nor `session_receipt.json` is written. If the logger died, there is no sidecar, and `segment_receipt.json` records `data_logger_complete: false`.
+
 ## Message schemas
 
 Defined as Python dataclasses in `hapticore/core/messages.py`--see source code for full list of messages.

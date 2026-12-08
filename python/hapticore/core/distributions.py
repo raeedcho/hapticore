@@ -46,9 +46,23 @@ def _reject_bool(value: Any) -> Any:
     return value
 
 
-_Finite = Annotated[float, BeforeValidator(_reject_bool), Field(allow_inf_nan=False)]
+# Numerical limits, not physical ones. Capping every number at MAX_MAGNITUDE
+# keeps every intermediate in the samplers finite (the largest is about
+# 40 * MAX_MAGNITUDE, from the normal's std * z). Requiring positive-only
+# parameters (std, scale, weights) to be at least MIN_POSITIVE keeps weight
+# sums out of the subnormal range.
+MAX_MAGNITUDE = 1e300
+MIN_POSITIVE = 1e-300
+
+_Finite = Annotated[
+    float,
+    BeforeValidator(_reject_bool),
+    Field(ge=-MAX_MAGNITUDE, le=MAX_MAGNITUDE, allow_inf_nan=False),
+]
 _PositiveFinite = Annotated[
-    float, BeforeValidator(_reject_bool), Field(gt=0, allow_inf_nan=False)
+    float,
+    BeforeValidator(_reject_bool),
+    Field(ge=MIN_POSITIVE, le=MAX_MAGNITUDE, allow_inf_nan=False),
 ]
 # StrictInt | StrictFloat keeps ints as ints and rejects bools and strings.
 _ChoiceValue = StrictInt | StrictFloat
@@ -143,8 +157,12 @@ class Choice(_DistributionBase):
     @model_validator(mode="after")
     def _check_values_and_weights(self) -> Self:
         for v in self.values:
-            if not math.isfinite(v):
-                raise ValueError(f"values must be finite (got {v})")
+            # Plain comparison, not math.isfinite, which overflows on huge ints.
+            if not abs(v) <= MAX_MAGNITUDE:
+                raise ValueError(
+                    f"values must be finite with magnitude at most "
+                    f"{MAX_MAGNITUDE:g} (got {v})"
+                )
         if self.weights is not None and len(self.weights) != len(self.values):
             raise ValueError(
                 f"weights must have one entry per value (got {len(self.weights)} "

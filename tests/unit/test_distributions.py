@@ -11,6 +11,8 @@ import pytest
 from pydantic import ValidationError
 
 from hapticore.core.distributions import (
+    MAX_MAGNITUDE,
+    MIN_POSITIVE,
     Choice,
     TruncatedExponential,
     TruncatedNormal,
@@ -19,6 +21,8 @@ from hapticore.core.distributions import (
 )
 
 N_DRAWS = 50_000
+L = MAX_MAGNITUDE
+S = MIN_POSITIVE
 
 
 class _StubRng(random.Random):
@@ -288,6 +292,54 @@ class TestRejections:
     def test_missing_key(self) -> None:
         with pytest.raises(ValidationError):
             parse_distribution({"type": "uniform", "low": 0.0})
+
+
+class TestMagnitudeLimits:
+    @pytest.mark.parametrize(
+        "spec",
+        [
+            {"type": "uniform", "low": 0.0, "high": 2 * L},
+            {"type": "uniform", "low": -2 * L, "high": 0.0},
+            {"type": "truncated_normal", "mean": 0.0, "std": 1.0, "low": -1.0, "high": 2 * L},
+            {"type": "truncated_normal", "mean": 2 * L, "std": 1.0, "low": 0.0, "high": 1.0},
+            {"type": "truncated_exponential", "scale": 1.0, "low": 0.0, "high": 2 * L},
+            {"type": "truncated_normal", "mean": 0.0, "std": 0.5 * S, "low": -1.0, "high": 1.0},
+            {"type": "truncated_exponential", "scale": 0.5 * S, "low": 0.0, "high": 1.0},
+            {"type": "truncated_normal", "mean": 0.0, "std": 2 * L, "low": -1.0, "high": 1.0},
+            {"type": "truncated_exponential", "scale": 2 * L, "low": 0.0, "high": 1.0},
+            {"type": "choice", "values": [1, 10**400]},
+            {"type": "choice", "values": [-(10**400), 1]},
+            {"type": "choice", "values": [1, 2], "weights": [2 * L, 1.0]},
+            {"type": "choice", "values": [1, 2], "weights": [0.5 * S, 1.0]},
+        ],
+    )
+    def test_out_of_range_rejected(self, spec: dict[str, Any]) -> None:
+        with pytest.raises(ValidationError):
+            parse_distribution(spec)
+
+    @pytest.mark.parametrize(
+        "spec",
+        [
+            {"type": "uniform", "low": -L, "high": L},
+            {"type": "truncated_normal", "mean": -L, "std": L, "low": -L, "high": L},
+            {"type": "truncated_exponential", "scale": L, "low": -L, "high": L},
+        ],
+    )
+    def test_sampling_at_the_limits(self, spec: dict[str, Any]) -> None:
+        dist = parse_distribution(spec)
+        low, high = dist.bounds()
+        rng = random.Random(0)
+        draws = [dist.sample(rng) for _ in range(N_DRAWS)]
+        assert all(math.isfinite(x) for x in draws)
+        at_bound = sum(1 for x in draws if x == low or x == high)
+        assert at_bound < 0.01 * N_DRAWS
+
+    @pytest.mark.parametrize("weight", [L, S])
+    def test_equal_weights_at_the_limits(self, weight: float) -> None:
+        dist = Choice(values=[1, 2], weights=[weight, weight])
+        rng = random.Random(0)
+        ones = sum(1 for _ in range(N_DRAWS) if dist.sample(rng) == 1)
+        assert ones / N_DRAWS == pytest.approx(0.5, abs=0.02)
 
 
 class TestBounds:

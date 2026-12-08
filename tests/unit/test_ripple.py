@@ -133,6 +133,22 @@ class TestXipppyClient:
         assert any(c[0] == "_close" for c in fake.calls)
         assert not client.is_connected()
 
+    @pytest.mark.parametrize(("use_tcp", "mode"), [(True, "TCP"), (False, "UDP")])
+    def test_connect_open_failure_names_the_mode_and_closes(
+        self, use_tcp: bool, mode: str
+    ) -> None:
+        class _FailingOpen(_FakeXipppy):
+            def _open(self, use_tcp: bool = False) -> None:
+                super()._open(use_tcp=use_tcp)
+                raise RuntimeError("Library already open or failed to initialize")
+
+        client, fake = self._make_client(use_tcp=use_tcp, fake=_FailingOpen())
+        with pytest.raises(ConnectionError, match=f"in {mode} mode") as excinfo:
+            client.connect()
+        assert isinstance(excinfo.value.__cause__, RuntimeError)
+        assert any(c[0] == "_close" for c in fake.calls)
+        assert not client.is_connected()
+
     def test_start_recording_passes_correct_args(self) -> None:
         client, fake = self._make_client(operator_id=129)
         client.connect()

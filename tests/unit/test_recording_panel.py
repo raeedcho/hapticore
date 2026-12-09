@@ -45,10 +45,13 @@ def mock_session() -> MagicMock:
 
 
 @pytest.fixture()
-def mock_task() -> MagicMock:
-    task = MagicMock()
-    task.params = {"hold_time": 0.5, "reach_timeout": 5.0}
-    return task
+def mock_controller() -> MagicMock:
+    controller = MagicMock()
+    controller.configured_params = {
+        "hold_time": {"type": "uniform", "low": 0.3, "high": 0.7},
+        "reach_timeout": 5.0,
+    }
+    return controller
 
 
 # ---------------------------------------------------------------------------
@@ -67,20 +70,20 @@ class TestRecordingPanel:
         assert panel._warning_label.isHidden()
 
     def test_set_session_enables_start(
-        self, qapp: QApplication, mock_session: MagicMock, mock_task: MagicMock
+        self, qapp: QApplication, mock_session: MagicMock, mock_controller: MagicMock
     ) -> None:
         panel = RecordingPanel()
-        panel.set_session(mock_session, mock_task)
+        panel.set_session(mock_session, mock_controller)
         assert panel._start_btn.isEnabled()
         assert not panel._stop_btn.isEnabled()
         assert panel._label_input.isEnabled()
         assert panel._warning_label.isHidden()
 
     def test_set_session_none_disables_all(
-        self, qapp: QApplication, mock_session: MagicMock, mock_task: MagicMock
+        self, qapp: QApplication, mock_session: MagicMock, mock_controller: MagicMock
     ) -> None:
         panel = RecordingPanel()
-        panel.set_session(mock_session, mock_task)
+        panel.set_session(mock_session, mock_controller)
         panel.set_session(None, None)
         assert not panel._start_btn.isEnabled()
         assert not panel._stop_btn.isEnabled()
@@ -88,35 +91,35 @@ class TestRecordingPanel:
         assert panel._warning_label.isHidden()
 
     def test_start_recording_calls_session(
-        self, qapp: QApplication, mock_session: MagicMock, mock_task: MagicMock
+        self, qapp: QApplication, mock_session: MagicMock, mock_controller: MagicMock
     ) -> None:
         panel = RecordingPanel()
-        panel.set_session(mock_session, mock_task)
+        panel.set_session(mock_session, mock_controller)
         panel._label_input.setText("baseline")
         panel._on_start_recording()
         mock_session.start_recording.assert_called_once_with(
             segment_label="baseline",
-            active_params={"hold_time": 0.5, "reach_timeout": 5.0},
+            active_params=mock_controller.configured_params,
         )
 
     def test_start_recording_empty_label_passes_none(
-        self, qapp: QApplication, mock_session: MagicMock, mock_task: MagicMock
+        self, qapp: QApplication, mock_session: MagicMock, mock_controller: MagicMock
     ) -> None:
         panel = RecordingPanel()
-        panel.set_session(mock_session, mock_task)
+        panel.set_session(mock_session, mock_controller)
         panel._label_input.clear()
         panel._on_start_recording()
         mock_session.start_recording.assert_called_once_with(
             segment_label=None,
-            active_params={"hold_time": 0.5, "reach_timeout": 5.0},
+            active_params=mock_controller.configured_params,
         )
 
     def test_start_recording_toggles_buttons(
-        self, qapp: QApplication, mock_session: MagicMock, mock_task: MagicMock
+        self, qapp: QApplication, mock_session: MagicMock, mock_controller: MagicMock
     ) -> None:
         panel = RecordingPanel()
         mock_session.current_segment_label = "seg-001"
-        panel.set_session(mock_session, mock_task)
+        panel.set_session(mock_session, mock_controller)
         panel._on_start_recording()
         assert not panel._start_btn.isEnabled()
         assert panel._stop_btn.isEnabled()
@@ -124,29 +127,29 @@ class TestRecordingPanel:
         assert "seg-001" in panel._status_label.text()
 
     def test_start_recording_error_shows_status(
-        self, qapp: QApplication, mock_session: MagicMock, mock_task: MagicMock
+        self, qapp: QApplication, mock_session: MagicMock, mock_controller: MagicMock
     ) -> None:
         panel = RecordingPanel()
         mock_session.start_recording.side_effect = ValueError("duplicate label")
-        panel.set_session(mock_session, mock_task)
+        panel.set_session(mock_session, mock_controller)
         panel._on_start_recording()
         assert "Error" in panel._status_label.text()
         assert panel._start_btn.isEnabled()
 
     def test_stop_recording_calls_session(
-        self, qapp: QApplication, mock_session: MagicMock, mock_task: MagicMock
+        self, qapp: QApplication, mock_session: MagicMock, mock_controller: MagicMock
     ) -> None:
         panel = RecordingPanel()
-        panel.set_session(mock_session, mock_task)
+        panel.set_session(mock_session, mock_controller)
         panel._on_start_recording()
         panel._on_stop_recording()
         mock_session.stop_recording.assert_called_once()
 
     def test_stop_recording_toggles_buttons(
-        self, qapp: QApplication, mock_session: MagicMock, mock_task: MagicMock
+        self, qapp: QApplication, mock_session: MagicMock, mock_controller: MagicMock
     ) -> None:
         panel = RecordingPanel()
-        panel.set_session(mock_session, mock_task)
+        panel.set_session(mock_session, mock_controller)
         panel._on_start_recording()
         panel._on_stop_recording()
         assert panel._start_btn.isEnabled()
@@ -155,14 +158,14 @@ class TestRecordingPanel:
         assert panel._label_input.text() == ""
 
     def test_update_segment_list(
-        self, qapp: QApplication, mock_session: MagicMock, mock_task: MagicMock
+        self, qapp: QApplication, mock_session: MagicMock, mock_controller: MagicMock
     ) -> None:
         panel = RecordingPanel()
         mock_session.segments = [
             {"label": "seg-001", "trial_range": [0, 50]},
             {"label": "seg-002", "trial_range": [50, 100]},
         ]
-        panel.set_session(mock_session, mock_task)
+        panel.set_session(mock_session, mock_controller)
         panel._update_segment_list()
         assert panel._segment_list.count() == 2
         first_text = panel._segment_list.item(0).text()
@@ -182,28 +185,28 @@ class TestWarningBanner:
         assert panel._warning_label.isHidden()
 
     def test_warning_shown_when_trials_running_without_recording(
-        self, qapp: QApplication, mock_session: MagicMock, mock_task: MagicMock
+        self, qapp: QApplication, mock_session: MagicMock, mock_controller: MagicMock
     ) -> None:
         panel = RecordingPanel()
-        panel.set_session(mock_session, mock_task)
+        panel.set_session(mock_session, mock_controller)
         mock_session.is_recording = False
         panel.set_trials_running(True)
         assert not panel._warning_label.isHidden()
 
     def test_warning_hidden_when_recording_active(
-        self, qapp: QApplication, mock_session: MagicMock, mock_task: MagicMock
+        self, qapp: QApplication, mock_session: MagicMock, mock_controller: MagicMock
     ) -> None:
         panel = RecordingPanel()
-        panel.set_session(mock_session, mock_task)
+        panel.set_session(mock_session, mock_controller)
         mock_session.is_recording = True
         panel.set_trials_running(True)
         assert panel._warning_label.isHidden()
 
     def test_warning_hidden_when_recording_starts(
-        self, qapp: QApplication, mock_session: MagicMock, mock_task: MagicMock
+        self, qapp: QApplication, mock_session: MagicMock, mock_controller: MagicMock
     ) -> None:
         panel = RecordingPanel()
-        panel.set_session(mock_session, mock_task)
+        panel.set_session(mock_session, mock_controller)
         panel.set_trials_running(True)
         assert not panel._warning_label.isHidden()
         mock_session.is_recording = True
@@ -212,30 +215,30 @@ class TestWarningBanner:
         assert panel._warning_label.isHidden()
 
     def test_warning_reappears_when_recording_stops_with_trials_running(
-        self, qapp: QApplication, mock_session: MagicMock, mock_task: MagicMock
+        self, qapp: QApplication, mock_session: MagicMock, mock_controller: MagicMock
     ) -> None:
         panel = RecordingPanel()
-        panel.set_session(mock_session, mock_task)
+        panel.set_session(mock_session, mock_controller)
         panel.set_trials_running(True)
         mock_session.is_recording = False
         panel._on_stop_recording()
         assert not panel._warning_label.isHidden()
 
     def test_warning_hidden_when_trials_stop(
-        self, qapp: QApplication, mock_session: MagicMock, mock_task: MagicMock
+        self, qapp: QApplication, mock_session: MagicMock, mock_controller: MagicMock
     ) -> None:
         panel = RecordingPanel()
-        panel.set_session(mock_session, mock_task)
+        panel.set_session(mock_session, mock_controller)
         panel.set_trials_running(True)
         assert not panel._warning_label.isHidden()
         panel.set_trials_running(False)
         assert panel._warning_label.isHidden()
 
     def test_warning_hidden_when_session_cleared(
-        self, qapp: QApplication, mock_session: MagicMock, mock_task: MagicMock
+        self, qapp: QApplication, mock_session: MagicMock, mock_controller: MagicMock
     ) -> None:
         panel = RecordingPanel()
-        panel.set_session(mock_session, mock_task)
+        panel.set_session(mock_session, mock_controller)
         panel.set_trials_running(True)
         assert not panel._warning_label.isHidden()
         panel.set_session(None, None)

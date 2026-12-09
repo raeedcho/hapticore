@@ -6,6 +6,7 @@ execution to trial logging.
 
 from __future__ import annotations
 
+import random
 import time
 from typing import Any
 
@@ -45,6 +46,26 @@ class AutoCompleteTask(BaseTask):
     def on_enter_success(self, event: Any = None) -> None:
         self.log_trial(outcome="success")
         self.timer.set("trial_end", self.params["delay"])
+
+
+class RandomizableDelayTask(AutoCompleteTask):
+    """AutoCompleteTask whose ``delay`` may be configured as a distribution."""
+
+    PARAMS = {
+        "delay": ParamSpec(
+            type=float, default=0.001, unit="s", min=0.0, max=0.01, randomizable=True,
+        ),
+    }
+
+
+class _CapturingPublisher:
+    """Stub publisher that records (topic, payload) without sockets."""
+
+    def __init__(self) -> None:
+        self.messages: list[tuple[bytes, bytes]] = []
+
+    def publish(self, topic: bytes, payload: bytes) -> None:
+        self.messages.append((topic, payload))
 
 
 class MixedOutcomeTask(BaseTask):
@@ -235,6 +256,48 @@ class TestFullSession:
             subscriber.close()
             publisher.close()
             ctx.term()
+
+
+class TestRandomizedParams:
+    def test_uniform_delay_varies_per_trial_in_results(self) -> None:
+        """Published TrialResults carry per-trial draws within bounds."""
+        publisher = _CapturingPublisher()
+        tm = TrialManager(
+            conditions=[{"target_id": i} for i in range(12)],
+            block_size=12,
+            num_blocks=1,
+            randomization="sequential",
+        )
+        controller = TaskController(
+            task=RandomizableDelayTask(),
+            haptic=MockHapticInterface(),
+            display=MockDisplay(),
+            sync=MockSync(),
+            audio=MockAudio(),
+            event_publisher=publisher,  # type: ignore[arg-type]
+            trial_manager=tm,
+            params={"delay": {"type": "uniform", "low": 0.001, "high": 0.005}},
+            poll_rate_hz=5000.0,
+            param_rng=random.Random(7),
+        )
+        controller.setup()
+        try:
+            controller.run()
+        finally:
+            controller.teardown()
+
+        results = [
+            msgpack.unpackb(payload, raw=False)
+            for _, payload in publisher.messages
+        ]
+        delays = [
+            m["params"]["delay"]
+            for m in results
+            if m.get("__msg_type__") == "TrialResult"
+        ]
+        assert len(delays) == 12
+        assert all(0.001 <= d <= 0.005 for d in delays)
+        assert len(set(delays)) > 1
 
 
 class TestCenterOutIntegration:

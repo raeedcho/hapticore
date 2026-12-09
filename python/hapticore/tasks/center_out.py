@@ -33,7 +33,8 @@ class CenterOutTask(BaseTask):
             description="Radius of acceptance zone for targets",
         ),
         "hold_time": ParamSpec(
-            type=float, default=0.5, unit="s",
+            type=float, default=0.5, unit="s", min=0.0, max=10.0,
+            randomizable=True,
             description="Required hold duration at center and target",
         ),
         "reach_timeout": ParamSpec(
@@ -41,7 +42,8 @@ class CenterOutTask(BaseTask):
             description="Maximum time to reach the peripheral target",
         ),
         "iti_duration": ParamSpec(
-            type=float, default=1.0, unit="s",
+            type=float, default=1.0, unit="s", min=0.0, max=30.0,
+            randomizable=True,
             description="Inter-trial interval duration",
         ),
         "reward_ms": ParamSpec(

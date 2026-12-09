@@ -212,6 +212,76 @@ config = load_config(
 
 The `TrialManager` automatically shuffles conditions within each block, presents them sequentially, and exposes `self.current_condition` to the task at each trial start.
 
+## Step 3a: Vary parameters across trials (optional)
+
+Animals anticipate fixed timings, so experiments often draw a hold time or inter-trial interval afresh on each trial. Hapticore does this for you: the task reads `self.params["hold_time"]` as usual, and the controller puts a new value there at the start of every trial. See [ADR-018](adr/018-per-trial-parameter-distributions.md) for the design.
+
+### Opt a parameter in
+
+A parameter can vary only if the task author allows it. Set `randomizable=True` on its `ParamSpec`, and declare both `min` and `max`. Only `int` and `float` parameters qualify.
+
+```python
+"hold_time": ParamSpec(
+    type=float, default=0.5, unit="s", min=0.0, max=10.0, randomizable=True,
+),
+```
+
+The bounds are the safety net: every distribution's support must lie within `[min, max]`, so every draw is in range. Choose them as the widest range you are willing to run, not the typical one.
+
+### Configure it in YAML
+
+In the experiment config, give the parameter a mapping with a `type` key instead of a scalar (below, a Cup Task config):
+
+```yaml
+task:
+  params:
+    hold_time: {type: uniform, low: 0.3, high: 0.7}
+    preview_duration: {type: truncated_exponential, scale: 0.4, low: 0.5, high: 2.0}
+    iti_duration: {type: truncated_normal, mean: 1.0, std: 0.2, low: 0.6, high: 1.4}
+```
+
+The shipped tasks opt in only their timing parameters, so the block above applies to parameters they mark randomizable. A `choice` suits an `int` parameter that your own task marks randomizable. For example, if your task declares an `int` parameter `n_targets` with `randomizable=True` and `min`/`max` bounds, you could configure:
+
+```yaml
+task:
+  params:
+    n_targets: {type: choice, values: [2, 4, 8], weights: [1, 2, 1]}
+```
+
+| `type` | Keys |
+|---|---|
+| `uniform` | `low`, `high` |
+| `truncated_normal` | `mean`, `std`, `low`, `high` (`mean` and `std` describe the parent normal) |
+| `truncated_exponential` | `scale`, `low`, `high` (the realized mean is below `low + scale`) |
+| `choice` | `values`, optional `weights` |
+
+The three continuous types apply only to `float` parameters. An `int` parameter accepts only `choice`. Malformed specs fail when the config loads. Specs that don't fit their parameter (not randomizable, wrong type, or outside `[min, max]`) fail when the task is set up at session start. Both kinds of error name the parameter.
+
+### Merging across config layers
+
+Config layers merge a spec key by key, like any other mapping. Overriding only `high` keeps the lower layer's `low`. Overriding `type` keeps every inherited key, so the new type must accept them all; otherwise loading fails. When you change `type` in an override, restate every key the new type uses. A scalar and a spec replace each other outright.
+
+### What the task sees
+
+- **One draw per trial.** The value is fixed before `on_trial_start()` and stays the same for the whole trial, including when a state is re-entered (for example after a broken hold). Two reads in one trial always agree.
+- **Independent values need independent parameters.** If two places in a trial must draw different values, declare two parameters. `CenterOutTask`'s two holds share `hold_time`, so they share one draw.
+- **`choice` versus conditions.** `choice` draws independently each trial and is not block-balanced. If you need balanced levels, put them in the `conditions` list instead.
+- **Before the first trial,** `self.params` holds the parameter's `default`.
+
+### Where values are logged
+
+- `trials.tsv`: the `params` column holds every parameter's value as used on that trial. Analysis should read this.
+- Segment `active_params` and `params.tsv`: the *configured* values (a scalar or a spec), and when they changed.
+- `config_snapshot` in the receipt: the configuration at session start.
+
+### Mid-session updates
+
+A `ParamUpdate` may carry a scalar or a spec for a randomizable parameter, so a parameter can switch between constant and distributional. It is validated like config values (an invalid update is logged and ignored) and applies at the next trial boundary.
+
+### Seed
+
+All draws come from a stream derived from `task.seed` (stream 1; trial order uses stream 0). The same seed reproduces the draws, provided the same number of trials ran first. Trials run before recording starts consume draws, so rely on the logged values rather than predicting them from the seed.
+
 ## Step 3b: Audio cues (optional)
 
 Tasks can play named audio cues via `self.audio.play_cue("name")`. Cues are pre-configured in the experiment YAML; the task never references file paths directly.

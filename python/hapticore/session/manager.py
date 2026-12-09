@@ -15,6 +15,7 @@ import json
 import logging
 import multiprocessing
 import multiprocessing.queues
+import random
 import re
 import secrets
 import time
@@ -84,8 +85,8 @@ _STATUS_DASHBOARD_TERMINATE_JOIN_TIMEOUT_S = 2.0
 
 
 # Random stream indices derived from the session seed (ADR-018).
-# Stream 1 is reserved for parameter draws (PD.3).
 _TRIAL_ORDER_STREAM = 0
+_PARAM_STREAM = 1
 
 
 def _stream_seed(seed: int, stream: int) -> int:
@@ -180,6 +181,8 @@ class SessionManager:
             )
         except (ValueError, TypeError) as exc:
             raise ValueError(f"Invalid task config for TrialManager: {exc}") from exc
+
+        self._param_rng = random.Random(_stream_seed(seed, _PARAM_STREAM))
 
         # Infrastructure — created in start()
         self._zmq_config: ZMQConfig | None = None
@@ -582,6 +585,11 @@ class SessionManager:
     def current_segment_dir(self) -> Path | None:
         """Directory of the active recording segment, or None."""
         return self._current_segment.directory if self._current_segment else None
+
+    @property
+    def param_rng(self) -> random.Random:
+        """Random stream for per-trial parameter draws (ADR-018 stream 1)."""
+        return self._param_rng
 
     @property
     def trial_manager(self) -> TrialManager:

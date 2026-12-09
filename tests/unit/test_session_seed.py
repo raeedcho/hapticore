@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import random
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -78,6 +79,17 @@ class TestSessionSeed:
             seed=4985326416798289662,
         )
         assert _order(SessionManager(config).trial_manager) == _order(direct)
+
+    def test_param_stream_seed_derivation_pinned(self, tmp_path: Path) -> None:
+        # If this fails, the seed derivation (_stream_seed or the parameter
+        # stream index) changed. Restore the derivation; do NOT update the
+        # constant, or receipts from old sessions stop replaying.
+        # 12340588001632913040 is ADR-018's stream-1 value:
+        # int(numpy.random.SeedSequence(1234, spawn_key=(1,))
+        #     .generate_state(1, numpy.uint64)[0])
+        rng = SessionManager(_config(tmp_path, 1234)).param_rng
+        direct = random.Random(12340588001632913040)
+        assert [rng.random() for _ in range(5)] == [direct.random() for _ in range(5)]
 
     def test_caller_config_not_mutated(self, tmp_path: Path) -> None:
         config = _config(tmp_path, None)

@@ -116,7 +116,7 @@ class ControlCenterWindow(QMainWindow):
         self.config_panel.set_editable(False)
         self.recording_group.setEnabled(True)
         self.recording_panel.set_session(
-            self.session_panel.session, self.session_panel.task,
+            self.session_panel.session, self.session_panel.controller,
         )
         self.params_group.setEnabled(True)
         self.notes_group.setEnabled(True)

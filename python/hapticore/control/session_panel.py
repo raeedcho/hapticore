@@ -131,6 +131,7 @@ class SessionPanel(QWidget):
                 poll_rate_hz=1000.0,
                 zmq_context=session.zmq_context,
                 event_address=session.event_pub_address,
+                param_rng=session.param_rng,
             )
             controller.setup()
         except Exception as exc:  # noqa: BLE001
@@ -166,6 +167,11 @@ class SessionPanel(QWidget):
     def session(self) -> SessionManager | None:
         """The active SessionManager, or None."""
         return self._session
+
+    @property
+    def controller(self) -> TaskController | None:
+        """The active TaskController, or None."""
+        return self._controller
 
     @property
     def task(self) -> BaseTask | None:

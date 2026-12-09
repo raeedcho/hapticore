@@ -8,14 +8,23 @@ polls haptic state, checks timers, and dispatches triggers.
 from __future__ import annotations
 
 import logging
+import random
 import signal
 import threading
 import time
+from collections.abc import Mapping
 from typing import Any
 
 import zmq
 from transitions import Machine
 
+from hapticore.core.distributions import (
+    Choice,
+    TruncatedExponential,
+    TruncatedNormal,
+    Uniform,
+    parse_distribution,
+)
 from hapticore.core.interfaces import (
     AudioInterface,
     DisplayInterface,
@@ -35,6 +44,9 @@ from hapticore.tasks.timer import TimerManager
 from hapticore.tasks.trial_manager import TrialManager
 
 logger = logging.getLogger(__name__)
+
+# isinstance() needs the concrete classes; ``Distribution`` is an Annotated union.
+_DISTRIBUTION_TYPES = (Uniform, TruncatedNormal, TruncatedExponential, Choice)
 
 
 class TaskController:
@@ -70,6 +82,7 @@ class TaskController:
         *,
         zmq_context: zmq.Context[Any] | None = None,
         event_address: str | None = None,
+        param_rng: random.Random | None = None,
     ) -> None:
         if poll_rate_hz <= 0:
             raise ValueError(f"poll_rate_hz must be positive, got {poll_rate_hz}")
@@ -85,6 +98,10 @@ class TaskController:
         self.event_publisher = event_publisher
         self.trial_manager = trial_manager
         self._param_overrides = params or {}
+        self._param_rng = param_rng if param_rng is not None else random.Random()
+        # Configured value of every parameter: a validated scalar or a
+        # validated distribution (ADR-018). Filled by setup().
+        self._configured: dict[str, Any] = {}
         self.timer = TimerManager()
         self.poll_rate_hz = poll_rate_hz
         self._running = False
@@ -158,10 +175,83 @@ class TaskController:
                 f"Valid parameters: {', '.join(sorted(self.task.PARAMS))}"
             )
         result: dict[str, Any] = {}
+        configured: dict[str, Any] = {}
         for name, spec in self.task.PARAMS.items():
             value = self._param_overrides.get(name, spec.default)
-            result[name] = self._validate_single_param(name, value)
+            try:
+                configured[name] = self._validate_configured(name, value)
+            except TypeError as exc:
+                # _validate_single_param reports wrong types as TypeError; the
+                # CLI only catches ValueError.
+                raise ValueError(str(exc)) from exc
+            # task.setup() sees scalars only: constants as configured,
+            # distributional parameters at their validated default.
+            if isinstance(configured[name], _DISTRIBUTION_TYPES):
+                result[name] = self._validate_single_param(name, spec.default)
+            else:
+                result[name] = configured[name]
+        self._configured = configured
         return result
+
+    def _validate_configured(self, name: str, value: Any) -> Any:
+        """Validate a configured value: a scalar or a distribution mapping.
+
+        Returns the validated scalar, or the validated distribution model
+        (for ``choice``, with its values coerced to the parameter's type).
+        Raises ``TypeError`` or ``ValueError`` if invalid.
+        """
+        if not isinstance(value, Mapping):
+            return self._validate_single_param(name, value)
+        spec = self.task.PARAMS[name]
+        if not spec.randomizable:
+            raise ValueError(
+                f"Parameter '{name}' is not randomizable; "
+                f"it cannot be set to a distribution"
+            )
+        try:
+            dist = parse_distribution(value)
+        except ValueError as exc:
+            raise ValueError(f"Parameter '{name}': invalid distribution: {exc}") from exc
+        if isinstance(dist, Choice):
+            values = [self._validate_single_param(name, v) for v in dist.values]
+            dist = dist.model_copy(update={"values": values})
+        elif spec.type is not float:
+            raise ValueError(
+                f"Parameter '{name}' is {spec.type.__name__}; "
+                f"'{dist.type}' distributions need a float parameter "
+                f"(use 'choice' for int parameters)"
+            )
+        low, high = dist.bounds()
+        # randomizable guarantees min and max are set (ParamSpec.__post_init__)
+        if spec.min is None or spec.max is None or low < spec.min or high > spec.max:
+            raise ValueError(
+                f"Parameter '{name}': distribution support [{low}, {high}] "
+                f"is outside allowed range [{spec.min}, {spec.max}]"
+            )
+        return dist
+
+    @staticmethod
+    def _dump_configured(value: Any) -> Any:
+        """JSON-native form of a configured value."""
+        if isinstance(value, _DISTRIBUTION_TYPES):
+            return value.model_dump(mode="json", exclude_none=True)
+        return value
+
+    @property
+    def configured_params(self) -> dict[str, Any]:
+        """Configured value of every parameter, as JSON-native data.
+
+        Scalars for constants, spec dicts for distributions. Never a trial's
+        draw; see ``task.params`` for those.
+        """
+        return {k: self._dump_configured(v) for k, v in self._configured.items()}
+
+    def _draw_params(self) -> None:
+        """Draw one value per distributional parameter into ``task.params``."""
+        for name in self.task.PARAMS:
+            configured = self._configured[name]
+            if isinstance(configured, _DISTRIBUTION_TYPES):
+                self.task.params[name] = configured.sample(self._param_rng)
 
     def _validate_single_param(self, name: str, value: Any) -> Any:
         """Validate a single parameter value against its ParamSpec.
@@ -428,43 +518,49 @@ class TaskController:
 
         # Apply pending param updates before the trial begins
         self._apply_pending_params()
+        self._draw_params()
 
         self.task.on_trial_start(condition)
         self.task.trigger("trial_begin")
         return True
 
     def _apply_pending_params(self) -> None:
-        """Apply queued ParamUpdate messages to task.params.
+        """Apply queued ParamUpdate messages to the configured values.
 
-        For each pending update, validates the param name and value against its
-        ParamSpec, then applies it. Publishes an applied ParamUpdate on
-        TOPIC_EVENT so the event stream records when the change actually took
-        effect (which may differ from when the user requested it).
+        For each pending update, validates the param name and value (a scalar
+        or a distribution spec) against its ParamSpec, then applies it.
+        Publishes an applied ParamUpdate on TOPIC_EVENT so the event stream
+        records when the change actually took effect (which may differ from when
+        the user requested it).
         """
         if not self._pending_param_updates:
             return
 
         for update in self._pending_param_updates:
-            if update.param not in self.task.params:
+            if update.param not in self._configured:
                 logger.warning(
                     "Ignoring ParamUpdate for unknown param '%s'",
                     update.param,
                 )
                 continue
             try:
-                validated = self._validate_single_param(update.param, update.new_value)
+                validated = self._validate_configured(update.param, update.new_value)
             except (TypeError, ValueError) as exc:
                 logger.warning(
                     "Ignoring invalid ParamUpdate for '%s': %s", update.param, exc,
                 )
                 continue
-            actual_old = self.task.params[update.param]
-            self.task.params[update.param] = validated
+            actual_old = self._dump_configured(self._configured[update.param])
+            actual_new = self._dump_configured(validated)
+            self._configured[update.param] = validated
+            if not isinstance(validated, _DISTRIBUTION_TYPES):
+                # A constant takes effect now; distributions are drawn next.
+                self.task.params[update.param] = validated
             logger.info(
                 "Param '%s' changed: %s -> %s (applied at trial %d)",
                 update.param,
                 actual_old,
-                validated,
+                actual_new,
                 self.trial_manager.current_trial,
             )
             # Re-publish on TOPIC_EVENT so the event stream has a record
@@ -474,7 +570,7 @@ class TaskController:
                 trial_number=self.trial_manager.current_trial,
                 param=update.param,
                 old_value=actual_old,
-                new_value=validated,
+                new_value=actual_new,
             )
             self.event_publisher.publish(TOPIC_EVENT, serialize(applied))
 

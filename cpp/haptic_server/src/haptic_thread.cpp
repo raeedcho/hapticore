@@ -5,6 +5,7 @@
 #include <ctime>
 #include <iostream>
 
+#include "force_clamp.hpp"
 #include "force_fields/null_field.hpp"
 #include "force_fields/spring_damper_field.hpp"
 
@@ -99,8 +100,10 @@ void HapticThread::run(std::atomic<bool>& stop_requested) {
         // 5. Compute force
         Vec3 force = field->compute(pos, vel, DT);
 
-        // 6. Clamp force
-        force = clamp_force(force);
+        // 6. Clamp force (non-finite forces become zero; count them for
+        //    the shutdown report -- no logging inside the loop)
+        if (!haptic::is_finite(force)) ++nonfinite_force_ticks_;
+        force = haptic::clamp_force(force, force_limit_n_);
 
         // 7. Apply force to device
         if (!dhd_->set_force(force)) {
@@ -173,6 +176,12 @@ void HapticThread::run(std::atomic<bool>& stop_requested) {
         std::cerr << "Warning: dhdSetForce failed at least once during the session\n";
     }
 
+    if (nonfinite_force_ticks_ > 0) {
+        std::cerr << "Warning: computed force was non-finite on "
+                  << nonfinite_force_ticks_
+                  << " tick(s); zero force was applied on those ticks\n";
+    }
+
     // Disable force rendering and close the device on shutdown
     dhd_->enable_force(false);
     dhd_->close();
@@ -213,24 +222,6 @@ HapticStateData HapticThread::get_latest_state() const {
             last_state_.field_state_buf.size());
     }
     return copy;
-}
-
-Vec3 HapticThread::clamp_force(const Vec3& f) const {
-    Vec3 clamped;
-    for (int i = 0; i < 3; ++i) {
-        clamped[static_cast<size_t>(i)] =
-            std::clamp(f[static_cast<size_t>(i)], -force_limit_n_, force_limit_n_);
-    }
-    double mag = std::sqrt(clamped[0] * clamped[0]
-                         + clamped[1] * clamped[1]
-                         + clamped[2] * clamped[2]);
-    if (mag > force_limit_n_ && mag > 0.0) {
-        double scale = force_limit_n_ / mag;
-        for (int i = 0; i < 3; ++i) {
-            clamped[static_cast<size_t>(i)] *= scale;
-        }
-    }
-    return clamped;
 }
 
 double HapticThread::get_monotonic_time() {

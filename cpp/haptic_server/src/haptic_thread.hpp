@@ -61,10 +61,13 @@ private:
     // Log only the first set_force error to avoid console spam in the RT loop
     bool force_error_logged_ = false;
 
+    // Ticks whose computed force was non-finite (replaced with zero force).
+    // Written and read only on the haptic thread; reported at shutdown.
+    uint64_t nonfinite_force_ticks_ = 0;
+
     // Mutex-protected state snapshot for get_state command
     mutable std::mutex state_mtx_;
     HapticStateData last_state_;
 
-    Vec3 clamp_force(const Vec3& force) const;
     static double get_monotonic_time();
 };

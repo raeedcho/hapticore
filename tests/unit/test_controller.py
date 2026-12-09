@@ -951,6 +951,50 @@ class TestControllerParamUpdates:
             ctx.term()
 
 
+class _NonFiniteTask(TimerTestTask):
+    PARAMS = {
+        "bounded": ParamSpec(type=float, default=0.5, unit="s", min=0.0, max=1.0),
+        "free": ParamSpec(type=float, default=2.0, unit="s"),
+    }
+
+
+class TestControllerNonFiniteParams:
+    """NaN/inf fail every < / > comparison, so they must be rejected explicitly."""
+
+    @pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+    @pytest.mark.parametrize("name", ["bounded", "free"])
+    def test_setup_rejects_non_finite_config_value(self, name: str, bad: float) -> None:
+        controller, _, _, pub, _, ctx = _make_controller(
+            _NonFiniteTask(), num_trials=1, params={name: bad},
+        )
+        try:
+            with pytest.raises(ValueError, match=name):
+                controller.setup()
+        finally:
+            pub.close()
+            ctx.term()
+
+    def test_param_update_nan_ignored(self) -> None:
+        task = _NonFiniteTask()
+        controller, _, _, pub, _, ctx = _make_controller(task, num_trials=2)
+        try:
+            controller.setup()
+            assert controller.start_first_trial()
+            for name in ("bounded", "free"):
+                controller._pending_param_updates.append(ParamUpdate(
+                    timestamp=time.monotonic(), trial_number=0, param=name,
+                    old_value=task.params[name], new_value=float("nan"),
+                ))
+            while controller.tick() and controller.trial_manager.current_trial < 1:
+                time.sleep(0.0005)
+            assert task.params["bounded"] == 0.5
+            assert task.params["free"] == 2.0
+        finally:
+            controller.teardown()
+            pub.close()
+            ctx.term()
+
+
 # ---------------------------------------------------------------------------
 # Per-trial parameter distributions (ADR-018)
 # ---------------------------------------------------------------------------

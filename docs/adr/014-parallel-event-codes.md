@@ -1,6 +1,6 @@
 # ADR-014: 8-bit parallel event codes via the Scout D-sub port
 
-**Status:** Accepted
+**Status:** Accepted. The Ripple-side note that the high byte reads zero is amended by ADR-020.
 **Date:** 2026-04-20
 **Context:** ADR-013 established that the Teensy 4.1 generates all non-safety rig TTL signals. One of those signals is the behavioral event code — a tag emitted on each task-controller state transition (and on demand by task code) that needs to appear in both the Ripple and SpikeGLX data streams with sub-millisecond timing accuracy. This ADR fixes the wire format the Teensy uses to emit those codes. The question is not *what* codes mean or *how* Python schedules them — it is the physical encoding scheme: parallel bus with a strobe, or serial on a single line.
 

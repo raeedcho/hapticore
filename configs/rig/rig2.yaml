@@ -39,7 +39,7 @@ display:
 recording:
   save_dir: "/data"
   data_logging_enabled: true
-  ripple:  # enable Ripple recording by adding a block like:
+  ripple:
     use_tcp: false
     operator_id: 129
     auto_stop_time_s: 7200

@@ -21,11 +21,9 @@ constexpr int CAMERA_TRIGGER = 3;
 constexpr int REWARD = 4;
 
 // 8-bit parallel event-code data bus, LSB to MSB.
-// These are placeholder assignments. 5A.6 may move them to a single GPIO port
-// for atomic byte writes; the strobe timing currently hides any inter-pin skew.
 constexpr int EVENT_CODE_BIT0 = 15;
 constexpr int EVENT_CODE_BIT1 = 14;
-constexpr int EVENT_CODE_BIT2 = 13;
+constexpr int EVENT_CODE_BIT2 = 13;  // also the onboard LED: never drive LED_BUILTIN
 constexpr int EVENT_CODE_BIT3 = 41;
 constexpr int EVENT_CODE_BIT4 = 40;
 constexpr int EVENT_CODE_BIT5 = 39;

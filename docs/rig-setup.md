@@ -239,7 +239,9 @@ Pin numbers are defined only in `firmware/teensy/src/pins.h`. The pin map and st
 
 ```
 CAMERA_TRIGGER — camera frame trigger (30–120 Hz)
-  Wire to all 5 Blackfly S cameras' Line 3 (Pin 1, green wire) on the 6-pin Hirose connector. Parallel wire — all cameras share the same physical signal. Share ground via Pin 6 (brown wire).
+  Wire to all 5 Blackfly S cameras' Line 3 (Pin 1, green wire)
+  on the 6-pin Hirose connector. Parallel wire — all cameras share
+  the same physical signal. Share ground via Pin 6 (brown wire).
 
 SYNC_PULSE — 1 Hz cross-system sync (50% duty cycle)
   Wire to BNC, T-split to:
@@ -247,7 +249,13 @@ SYNC_PULSE — 1 Hz cross-system sync (50% duty cycle)
     - the SpikeGLX-side digital input (when Neuropixels recording is set up)
 
 EVENT_CODE_BIT0–BIT7 + EVENT_CODE_STROBE — 8-bit event codes (ADR-014)
-  Wire to the Scout's 25-pin D-sub parallel input with a custom D-sub cable or a confirmed Scout-compatible adapter. Ripple's R01396 breakout uses Micro-D and does not fit this port (ADR-014). On rig 2 the cable puts them on inputs D9–D16, the high byte of the parallel word (`event_code_byte: high`, ADR-020). When Neuropixels recording is set up, run the same 9 lines in parallel to the SpikeGLX-side acquisition hardware.
+  Wire to the Scout's 25-pin D-sub parallel input with a custom D-sub
+  cable or a confirmed Scout-compatible adapter. Ripple's R01396 breakout
+  uses Micro-D and does not fit this port (ADR-014). On rig 2 the cable
+  puts them on inputs D9–D16, the high byte of the parallel word
+  (event_code_byte: high, ADR-020).
+  When Neuropixels recording is set up, run the same 9 lines in parallel
+  to the SpikeGLX-side acquisition hardware.
 
 REWARD — reward TTL
   Wire to the solenoid driver circuit's TTL input.

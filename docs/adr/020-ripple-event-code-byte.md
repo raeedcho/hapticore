@@ -5,9 +5,11 @@
 
 ## Context
 
-ADR-014 wires the Teensy's 8 event-code data lines and strobe to 8 of the Scout's 16 parallel inputs. It doesn't say which 8. Its Ripple-side note ("the high byte reads zero when only 8 of 16 lines are wired") assumes inputs D0–D7. So do the bringup script's `verify-xipppy` step, which masks `.parallel` with `& 0xFF`, and the first draft of the Teensy hardware suite's event-code tests.
+The Grapevine manual labels the 16 parallel inputs D1–D16. This ADR uses those labels for inputs, and 0-based bit positions for the 16-bit parallel word, so input D(n+1) is bit n.
 
-On rig 2 the event-code lines now land on D8–D15. Some wires to the low-byte pins broke while the D-sub cable was being reworked, and the bus was moved to the high byte rather than repairing them.
+ADR-014 wires the Teensy's 8 event-code data lines and strobe to 8 of the Scout's 16 parallel inputs. It doesn't say which 8. Its Ripple-side note ("the high byte reads zero when only 8 of 16 lines are wired") assumes inputs D1–D8, the low byte. So do the bringup script's `verify-xipppy` step, which masks `.parallel` with `& 0xFF`, and the first draft of the Teensy hardware suite's event-code tests.
+
+On rig 2 the event-code lines now land on inputs D9–D16, bits 8–15 of the parallel word, and the strobe on Strobe A (SA). Some wires to the low-byte pins broke while the D-sub cable was being reworked, and the bus was moved to the high byte rather than repairing them.
 
 A bench recording on December 8, 2026 confirmed the reworked cable:
 - The six test codes 170, 85, 255, 1, 128 and 0 produced exactly six parallel events.
@@ -22,7 +24,7 @@ Which byte carries the codes is a fact about the D-sub cable on a particular rig
 ## Decision
 
 1. `RippleRecordingConfig` gains `event_code_byte: Literal["low", "high"]`, default `"high"`.
-   - It declares which Scout inputs carry the Teensy's event-code bits: Teensy bit k lands on input D(k) for `"low"`, or D(k+8) for `"high"`.
+   - It declares which Scout inputs carry the Teensy's event-code bits. Teensy bit k sets parallel-word bit k for `"low"` (input D(k+1)), or bit k+8 for `"high"` (input D(k+9)).
    - It is a rig-layer setting (ADR-009) and must match the rig's cable.
 2. All Hapticore code that turns a Ripple parallel value into an event code goes through one decoder.
    - The decoder returns the configured byte and raises an error if the other byte is nonzero.
@@ -40,7 +42,7 @@ Which byte carries the codes is a fact about the D-sub cable on a particular rig
 
 ### Alternatives considered and rejected
 
-- **Repair the cable to D0–D7.** This would keep ADR-014's note true, but costs another round of soldering for no functional gain. It would also leave the low-byte assumption implicit, so the next cable wired differently would fail silently.
+- **Repair the cable to D1–D8.** This would keep ADR-014's note true, but costs another round of soldering for no functional gain. It would also leave the low-byte assumption implicit, so the next cable wired differently would fail silently.
 - **Hardcoded constant.** As above: decoding would depend on code history, and every rig would be forced onto one cable.
 - **Detect the byte from the data.** This is feasible, since only one byte is nonzero in each event, but it leaves the wiring unrecorded. It also catches a data line on the wrong byte only when a code happens to set lines on both bytes. Strict decoding against a declared byte catches it the first time that line is used.
 - **Shift or mask without validating** (for example, `parallel >> 8`). This reproduces the original silent failure in the other direction.

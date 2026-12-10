@@ -37,16 +37,16 @@ display:
   mirror_vertical: false
 
 recording:
-  save_dir: "data"
+  save_dir: "/data"
   data_logging_enabled: true
-  # ripple:  # enable Ripple recording by adding a block like:
-  #   use_tcp: false
-  #   operator_id: 129
-  #   auto_stop_time_s: 7200
-  #   trellis_data_dir: "data"
+  ripple:  # enable Ripple recording by adding a block like:
+    use_tcp: false
+    operator_id: 129
+    auto_stop_time_s: 7200
+    trellis_data_dir: "/data"
 
 sync:
-  backend: "mock"  # one of: mock | teensy
+  backend: "teensy"  # one of: mock | teensy
   sync_pulse_rate_hz: 1.0
   code_map:
     state_codes: {}

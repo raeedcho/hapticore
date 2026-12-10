@@ -23,16 +23,16 @@ constexpr int REWARD = 4;
 // 8-bit parallel event-code data bus, LSB to MSB.
 // These are placeholder assignments. 5A.6 may move them to a single GPIO port
 // for atomic byte writes; the strobe timing currently hides any inter-pin skew.
-constexpr int EVENT_CODE_BIT0 = 14;
-constexpr int EVENT_CODE_BIT1 = 15;
-constexpr int EVENT_CODE_BIT2 = 16;
-constexpr int EVENT_CODE_BIT3 = 17;
-constexpr int EVENT_CODE_BIT4 = 18;
-constexpr int EVENT_CODE_BIT5 = 19;
-constexpr int EVENT_CODE_BIT6 = 20;
-constexpr int EVENT_CODE_BIT7 = 21;
+constexpr int EVENT_CODE_BIT0 = 15;
+constexpr int EVENT_CODE_BIT1 = 14;
+constexpr int EVENT_CODE_BIT2 = 13;
+constexpr int EVENT_CODE_BIT3 = 41;
+constexpr int EVENT_CODE_BIT4 = 40;
+constexpr int EVENT_CODE_BIT5 = 39;
+constexpr int EVENT_CODE_BIT6 = 38;
+constexpr int EVENT_CODE_BIT7 = 37;
 
 // Strobe line for the event-code bus. Rising edge latches the data lines.
-constexpr int EVENT_CODE_STROBE = 22;
+constexpr int EVENT_CODE_STROBE = 36;
 
 }  // namespace hapticore::pins

@@ -59,6 +59,7 @@ The environment is already set up: locally by the human, in Copilot's cloud by .
 - `xipppy` is not redistributable. Never add it as a dependency. It is imported lazily in `recording/xipppy_client.py`, tests use mocks, and the API is summarized in `docs/xipppy_api_reference.md`.
 - New tasks subclass `BaseTask`. Start from `tasks/template_task.py` and see `docs/task_authoring_guide.md`. Each task's `PARAMS` is standalone, not inherited.
 - Every multiprocessing child calls `start_parent_watchdog(self._shutdown)` at the top of `run()`, so it shuts down through its normal path if the parent dies.
+- A ParamSpec whose value reaches a force field needs bounds at least as strict as that field's `update_params()` checks: the server keeps the previous field when it rejects one, and the task never sees the error.
 
 ## Python tests
 

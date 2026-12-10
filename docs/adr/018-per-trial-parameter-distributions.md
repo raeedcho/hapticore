@@ -1,6 +1,6 @@
 # ADR-018: Per-trial parameter distributions
 
-**Status:** Accepted
+**Status:** Accepted, amended by ADR-021
 **Date:** 2026-11-24
 
 ## Context

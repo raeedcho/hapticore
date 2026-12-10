@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import (
 )
 
 from hapticore.control.config_panel import ConfigPanel
+from hapticore.control.params_panel import ParamsPanel
 from hapticore.control.recording_panel import RecordingPanel
 from hapticore.control.session_panel import SessionPanel
 from hapticore.core.config import ExperimentConfig
@@ -58,11 +59,12 @@ class ControlCenterWindow(QMainWindow):
         recording_layout.addWidget(self.recording_panel)
         layout.addWidget(self.recording_group)
 
-        # Parameters placeholder
+        # Parameters panel
         self.params_group = QGroupBox("Parameters")
         self.params_group.setEnabled(False)
         params_layout = QVBoxLayout(self.params_group)
-        params_layout.addWidget(QLabel("Start a session to enable parameters."))
+        self.params_panel = ParamsPanel()
+        params_layout.addWidget(self.params_panel)
         layout.addWidget(self.params_group)
 
         # Epochs placeholder
@@ -118,6 +120,7 @@ class ControlCenterWindow(QMainWindow):
         self.recording_panel.set_session(
             self.session_panel.session, self.session_panel.controller,
         )
+        self.params_panel.set_controller(self.session_panel.controller)
         self.params_group.setEnabled(True)
         self.notes_group.setEnabled(True)
 
@@ -127,6 +130,7 @@ class ControlCenterWindow(QMainWindow):
         self.config_panel.start_session_btn.setEnabled(True)
         self.recording_group.setEnabled(False)
         self.recording_panel.set_session(None, None)
+        self.params_panel.set_controller(None)
         self.params_group.setEnabled(False)
         self.notes_group.setEnabled(False)
 

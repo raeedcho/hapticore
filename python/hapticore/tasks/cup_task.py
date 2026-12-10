@@ -36,7 +36,8 @@ class CupTask(BaseTask):
             description="X-position of the right (end) target",
         ),
         "target_half_width": ParamSpec(
-            type=float, default=0.015, unit="m",
+            type=float, default=0.015, unit="m", min=0.002, max=0.05,
+            editable=True,
             description="Half-width of rectangular targets",
         ),
         "target_height": ParamSpec(
@@ -54,11 +55,13 @@ class CupTask(BaseTask):
             description="Duration cup-ball preview is shown before go cue",
         ),
         "reach_timeout": ParamSpec(
-            type=float, default=5.0, unit="s",
+            type=float, default=5.0, unit="s", min=0.0, max=30.0,
+            editable=True,
             description="Maximum time to reach the right target",
         ),
         "spill_timeout": ParamSpec(
-            type=float, default=1.0, unit="s",
+            type=float, default=1.0, unit="s", min=0.0, max=10.0,
+            editable=True,
             description="Time to remain in spill state before starting next trial",
         ),
         "iti_duration": ParamSpec(
@@ -67,15 +70,16 @@ class CupTask(BaseTask):
             description="Inter-trial interval duration",
         ),
         "pendulum_length": ParamSpec(
-            type=float, default=0.1, unit="m",
+            type=float, default=0.1, unit="m", min=0.001,
             description="Pendulum string length (must match force field)",
         ),
         "spill_threshold": ParamSpec(
             type=float, default=math.pi / 2, unit="rad",
+            min=0.05, max=math.pi / 2, editable=True,
             description="Ball angle at which spill is triggered",
         ),
         "ball_mass": ParamSpec(
-            type=float, default=0.6, unit="kg",
+            type=float, default=0.6, unit="kg", min=0.001,
             description="Ball mass for cart-pendulum dynamics",
         ),
         "ball_radius": ParamSpec(
@@ -83,7 +87,7 @@ class CupTask(BaseTask):
             description="Ball radius for display only (does not affect physics)",
         ),
         "cup_mass": ParamSpec(
-            type=float, default=2.4, unit="kg",
+            type=float, default=2.4, unit="kg", min=0.001,
             description="Cup mass for cart-pendulum dynamics",
         ),
         "cup_thickness": ParamSpec(
@@ -91,11 +95,11 @@ class CupTask(BaseTask):
             description="Cup thickness for display only (does not affect physics)",
         ),
         "angular_damping": ParamSpec(
-            type=float, default=0.05, unit="N·m·s/rad",
+            type=float, default=0.05, unit="N·m·s/rad", min=0.0,
             description="Angular damping coefficient",
         ),
         "coupling_stiffness": ParamSpec(
-            type=float, default=1200.0, unit="N/m", min=0.0, max=3000.0,
+            type=float, default=1200.0, unit="N/m", min=1.0, max=3000.0,
             description="Stiffness of the coupling spring between cup and hand",
         ),
         "coupling_damping": ParamSpec(
@@ -120,6 +124,7 @@ class CupTask(BaseTask):
         ),
         "reward_ms": ParamSpec(
             type=int, default=100, min=1, max=1000, unit="ms",
+            editable=True,
             description="Reward solenoid pulse duration",
         ),
     }

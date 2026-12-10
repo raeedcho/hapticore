@@ -40,12 +40,21 @@ class CenterOutTask(BaseTask):
                                  description="Number of peripheral targets"),
         "target_distance": ParamSpec(type=float, default=0.08, unit="m",
                                      description="Distance from center to target"),
-        "target_radius": ParamSpec(type=float, default=0.015, unit="m"),
-        "hold_time": ParamSpec(type=float, default=0.5, unit="s"),
-        "reach_timeout": ParamSpec(type=float, default=2.0, unit="s"),
-        "iti_duration": ParamSpec(type=float, default=1.0, unit="s"),
+        "target_radius": ParamSpec(type=float, default=0.015, unit="m",
+                                   min=0.001, max=0.05, editable=True,
+                                   description="Radius of acceptance zone for targets"),
+        "hold_time": ParamSpec(type=float, default=0.5, unit="s", min=0.0, max=10.0,
+                               randomizable=True,
+                               description="Required hold duration at center and target"),
+        "reach_timeout": ParamSpec(type=float, default=2.0, unit="s", min=0.0, max=30.0,
+                                   editable=True,
+                                   description="Maximum time to reach the peripheral target"),
+        "iti_duration": ParamSpec(type=float, default=1.0, unit="s", min=0.0, max=30.0,
+                                  randomizable=True,
+                                  description="Inter-trial interval duration"),
         "reward_ms": ParamSpec(type=int, default=100, min=1, max=1000, unit="ms",
-                              description="Reward solenoid pulse duration"),
+                               editable=True,
+                               description="Reward solenoid pulse duration"),
     }
 
     STATES = [
@@ -276,7 +285,16 @@ Config layers merge a spec key by key, like any other mapping. Overriding only `
 
 ### Mid-session updates
 
-A `ParamUpdate` may carry a scalar or a spec for a randomizable parameter, so a parameter can switch between constant and distributional. It is validated like config values (an invalid update is logged and ignored) and applies at the next trial boundary.
+The experimenter can change parameters during a session from the Control Center's Parameters panel (ADR-021). A parameter is open to this only if its `ParamSpec` says `editable=True`. Like `randomizable`, `editable` is allowed only on `int` and `float` parameters that declare both `min` and `max`; anything else raises `ValueError` when the `ParamSpec` is built. `randomizable=True` implies `editable`, so a randomizable parameter needs no second flag. Bounds are the safety net here too: a staged value outside `[min, max]` is rejected.
+
+The panel calls `TaskController.request_param_updates(updates)` with a batch of `{name: value}`. The controller checks every entry (the name is known, the parameter is editable, and the value passes the same validation as a config value, so a randomizable parameter also accepts a distribution spec). If any entry fails, it raises `ParamUpdateError`, whose `errors` dict has one message per failing parameter, and queues nothing. Otherwise it queues every entry.
+
+- **One pending value per parameter.** A new request replaces a pending value. A request equal to the current configured value cancels the pending one.
+- **Takes effect at the next trial.** The queue is applied when the next trial starts, before `on_trial_start()`. A change queued before the first trial is in effect on that trial. Your task needs no code for this; it reads `self.params` as usual.
+- **Logging.** The controller publishes one applied `ParamUpdate` per changed parameter on the event topic. `params.tsv` and `trials.tsv` are unchanged in format.
+- **Threading.** Call `request_param_updates()` only from the thread that calls `tick()`. There is no locking.
+
+Mark a parameter `editable` only if changing it between trials is safe for your task. Parameters that are read once in `setup()`, or that must match a server-side force field, should stay non-editable.
 
 ### Seed
 

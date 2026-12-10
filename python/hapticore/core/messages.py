@@ -21,7 +21,6 @@ TOPIC_DISPLAY = b"display"
 TOPIC_TRIAL = b"trial"  # Reserved. Not currently used for publishing.
 TOPIC_SESSION = b"session"
 TOPIC_SYNC = b"sync"
-TOPIC_PARAM = b"param"
 
 
 def _msgpack_default(obj: object) -> Any:
@@ -109,12 +108,11 @@ class SessionControl:
 
 @dataclasses.dataclass(slots=True)
 class ParamUpdate:
-    """Published when task parameters change mid-session.
+    """Record of an applied parameter change, published on TOPIC_EVENT.
 
-    The control center (or other publisher) sends these on TOPIC_PARAM.
-    TaskController queues them and applies at the next trial boundary,
-    then re-publishes on TOPIC_EVENT so the event stream records when
-    each change actually took effect.
+    TaskController publishes one per changed parameter when it applies a
+    queued change (``request_param_updates()``) at a trial boundary. It is
+    never a request.
 
     ``trial_number`` is the first trial that uses the new value.
     DataLoggerProcess writes these to ``{session_id}_params.tsv``.

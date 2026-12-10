@@ -251,7 +251,9 @@ SYNC_PULSE — 1 Hz cross-system sync (50% duty cycle)
 EVENT_CODE_BIT0–BIT7 + EVENT_CODE_STROBE — 8-bit event codes (ADR-014)
   Wire to the Scout's 25-pin D-sub parallel input with a custom D-sub
   cable or a confirmed Scout-compatible adapter. Ripple's R01396 breakout
-  uses Micro-D and does not fit this port (ADR-014).
+  uses Micro-D and does not fit this port (ADR-014). On rig 2 the cable
+  puts them on inputs D9–D16, the high byte of the parallel word
+  (event_code_byte: high, ADR-020).
   When Neuropixels recording is set up, run the same 9 lines in parallel
   to the SpikeGLX-side acquisition hardware.
 

@@ -141,41 +141,28 @@ The script sends `R500` (500 ms pulse), waits 2 seconds, then `R100` (100 ms pul
 
 This is the most complex wiring step. The Teensy's 8 data lines and 1 strobe line connect to the Scout's 25-pin D-sub parallel input.
 
-### Option A: Using the Ripple Digital BNC Breakout (PN: R01396)
+### Custom D-sub cable
 
-If the lab has this adapter, connect it to the Scout's 25-pin D-sub input connector. Then wire 9 BNC cables:
+Solder a 25-pin D-sub male connector for the Scout's parallel input. Wire each Teensy pin to the Scout input in this table, using that input's pin number from Figure A-5 of the Grapevine User Manual. Figure A-5 shows the Digital I/O front end's Micro-D connector, but the Scout's D-sub uses the same pin numbering.
 
-| Teensy pin | Signal | Breakout BNC |
-|---|---|---|
-| Pin 14 | `EVENT_CODE_BIT0` | Data 0 (bit 0) |
-| Pin 15 | `EVENT_CODE_BIT1` | Data 1 (bit 1) |
-| Pin 16 | `EVENT_CODE_BIT2` | Data 2 (bit 2) |
-| Pin 17 | `EVENT_CODE_BIT3` | Data 3 (bit 3) |
-| Pin 18 | `EVENT_CODE_BIT4` | Data 4 (bit 4) |
-| Pin 19 | `EVENT_CODE_BIT5` | Data 5 (bit 5) |
-| Pin 20 | `EVENT_CODE_BIT6` | Data 6 (bit 6) |
-| Pin 21 | `EVENT_CODE_BIT7` | Data 7 (bit 7) |
-| Pin 22 | `EVENT_CODE_STROBE` | Strobe A |
-| GND | Ground | Any ground BNC |
+| Teensy pin | Signal | Scout input (manual label) | Parallel-word bit |
+|---|---|---|---|
+| 15 | `EVENT_CODE_BIT0` | D9 | 8 |
+| 14 | `EVENT_CODE_BIT1` | D10 | 9 |
+| 13 | `EVENT_CODE_BIT2` | D11 | 10 |
+| 41 | `EVENT_CODE_BIT3` | D12 | 11 |
+| 40 | `EVENT_CODE_BIT4` | D13 | 12 |
+| 39 | `EVENT_CODE_BIT5` | D14 | 13 |
+| 38 | `EVENT_CODE_BIT6` | D15 | 14 |
+| 37 | `EVENT_CODE_BIT7` | D16 | 15 |
+| 36 | `EVENT_CODE_STROBE` | SA (Strobe A) | — |
+| GND | Ground | A ground pin | — |
 
-### Option B: Custom D-sub cable
+The Teensy pin numbers come from `firmware/teensy/src/pins.h`. If this table and `pins.h` ever disagree, `pins.h` is correct.
 
-Solder a 25-pin D-sub male connector with the following pinout (from Grapevine User Manual Figure A-5):
+This wiring puts event codes on the parallel port's high byte, which is the default for `recording.ripple.event_code_byte` (ADR-020). A cable wired to D1–D8 instead needs `event_code_byte: low`. Rig 2's cable is wired as shown here. A bench recording in December 2026 confirmed it: every event bit landed on its parallel-word bit, and the strobe on SA.
 
-| D-sub pin | Signal | Teensy pin |
-|---|---|---|
-| 1 | Data bit 0 | Pin 14 |
-| 14 | Data bit 1 | Pin 15 |
-| 2 | Data bit 2 | Pin 16 |
-| 15 | Data bit 3 | Pin 17 |
-| 3 | Data bit 4 | Pin 18 |
-| 16 | Data bit 5 | Pin 19 |
-| 4 | Data bit 6 | Pin 20 |
-| 17 | Data bit 7 | Pin 21 |
-| 8 | Strobe A | Pin 22 |
-| 13, 25 | Ground | GND |
-
-**Important:** Verify the D-sub pin numbering against Figure A-5 in the Grapevine User Manual before soldering. The numbering above is from that figure but should be double-checked — a single swapped pin will produce garbled event codes.
+**Caution:** a D-sub's solder-cup side is the mirror image of its mating face. Read the pin numbers molded on the side you are soldering. Before plugging the cable in, continuity-check each wire against the mating face.
 
 ### Trellis setup
 
@@ -198,7 +185,16 @@ The script sends a series of test codes:
 | `E128` | `10000000` | Only bit 7 |
 | `E0` | `00000000` | All bits low (verify the event count, not the value — Trellis may display 0 less prominently since it matches the idle bus state) |
 
-**What to look for in Trellis:** The parallel port value display should show the expected decimal value for each code. Each code appears as a separate timestamped event.
+**What to look for in Trellis:** Each code appears as a separate timestamped event. The parallel value is the raw 16-bit word, so with the default high-byte cable it reads 256 × the code:
+
+| Code | Raw value |
+|---|---|
+| E170 | 43520 |
+| E85 | 21760 |
+| E255 | 65280 |
+| E1 | 256 |
+| E128 | 32768 |
+| E0 | 0 |
 
 **Pass:** All six codes show the correct value in Trellis (check the event count is 6).
 
@@ -207,6 +203,8 @@ The script sends a series of test codes:
 **Fail — some bits are always 0 or always 1:** That specific data wire is disconnected or shorted. Use the single-bit codes (`E1` through `E128`) to isolate which bit.
 
 **Fail — values are present but wrong:** Wires are swapped. Compare the binary representation of what Trellis shows with what was sent; the mismatch pattern tells you which wires are swapped.
+
+**Fail: values are the codes themselves (170 for E170) instead of 256 × the code.** The cable is on D1–D8, the low byte. Either rewire it to D9–D16 or set `event_code_byte: low` (ADR-020).
 
 ---
 
@@ -277,8 +275,8 @@ Once all steps pass:
 | 2 | Sync pulse (1 Hz) | BNC Input 1 |
 | 3 | Camera trigger | BNC Input 2 |
 | 4 | Reward TTL | BNC Input 3 |
-| 14–21 | Event code bits 0–7 | D-sub data 0–7 |
-| 22 | Event code strobe | D-sub Strobe A |
+| 15, 14, 13, 41, 40, 39, 38, 37 | Event code bits 0–7 | D-sub D9–D16 (parallel-word bits 8–15) |
+| 36 | Event code strobe | D-sub SA (Strobe A) |
 | GND | Common ground | BNC shields + D-sub ground pins |
 
 All pin assignments are defined in `firmware/teensy/src/pins.h`. If any pin needs to change (e.g., due to a physical conflict on the breadboard), edit that file, recompile and reflash (`pixi run -- pio run -t upload` from the `firmware/teensy/` directory), and re-run the tests.

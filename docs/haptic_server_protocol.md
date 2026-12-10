@@ -93,7 +93,7 @@ Switch the active force field. Atomically swaps the field pointer seen by the ha
 
 **result:** `{"active_field": "<field_type_name>"}` on success.
 
-> **Non-finite numbers.** Every field rejects NaN and ±infinity anywhere in its numeric params (floats, vectors, nested composite children): the command fails and the previous field stays active. As a last line of defense, the haptic thread applies zero force on any tick whose computed force has a non-finite component, and reports the count of such ticks at shutdown.
+> **Non-finite numbers.** Every field rejects NaN and ±infinity anywhere in its numeric params (floats, vectors, nested composite children): the command fails and the previous field stays active. As a last line of defense, the haptic thread applies zero force on any tick whose computed force has a non-finite component, and reports the count of such ticks at shutdown. The numeric command-line arguments `--force-limit`, `--pub-rate`, and `--effector-mass` likewise must be positive finite numbers; the server exits nonzero with an error naming the flag on NaN, ±infinity, or non-positive values.
 
 #### `set_params`
 

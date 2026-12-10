@@ -170,3 +170,21 @@ class TestNonFiniteFieldParams:
                 },
             ))
             assert good.success, good.error
+
+
+class TestNonFiniteCliArgs:
+    """Numeric CLI flags must reject NaN and infinity at startup."""
+
+    @pytest.mark.parametrize("value", ["nan", "inf"])
+    @pytest.mark.parametrize("flag", ["--force-limit", "--pub-rate", "--effector-mass"])
+    def test_non_finite_flag_exits_nonzero(self, flag: str, value: str) -> None:
+        assert _SERVER_BINARY is not None  # guaranteed by pytestmark
+        result = subprocess.run(
+            [str(_SERVER_BINARY), flag, value],
+            capture_output=True,
+            text=True,
+            timeout=10.0,
+            check=False,
+        )
+        assert result.returncode != 0
+        assert flag in result.stderr

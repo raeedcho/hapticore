@@ -108,6 +108,7 @@ class DhdConfig(BaseModel):
     effector_mass_kg: float | None = Field(
         default=None,
         gt=0.0,
+        allow_inf_nan=False,
         description="End-effector mass in kg for gravity compensation. "
                     "Set this when using a modified end-effector (e.g. with "
                     "a safety shield). When None, the SDK uses its built-in "

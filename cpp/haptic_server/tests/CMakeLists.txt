@@ -8,6 +8,10 @@ add_executable(test_force_fields test_force_fields.cpp)
 target_link_libraries(test_force_fields PRIVATE haptic_server_lib GTest::gtest_main)
 gtest_discover_tests(test_force_fields)
 
+add_executable(test_nonfinite test_nonfinite.cpp)
+target_link_libraries(test_nonfinite PRIVATE haptic_server_lib GTest::gtest_main)
+gtest_discover_tests(test_nonfinite)
+
 add_executable(test_serialization test_serialization.cpp)
 target_link_libraries(test_serialization PRIVATE haptic_server_lib GTest::gtest_main)
 gtest_discover_tests(test_serialization)

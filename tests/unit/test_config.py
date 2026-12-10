@@ -107,6 +107,10 @@ class TestValueConstraints:
         with pytest.raises(ValidationError):
             DhdConfig(effector_mass_kg=0.0)
 
+    def test_effector_mass_inf_raises(self) -> None:
+        with pytest.raises(ValidationError):
+            DhdConfig(effector_mass_kg=float("inf"))
+
     def test_effector_mass_none_allowed(self) -> None:
         config = DhdConfig(effector_mass_kg=None)
         assert config.effector_mass_kg is None

@@ -19,6 +19,7 @@ from unittest.mock import patch
 import pytest
 
 from hapticore.core.config import DhdConfig, HapticConfig, ZMQConfig
+from hapticore.core.messages import Command
 from hapticore.core.messaging import make_ipc_address
 from hapticore.haptic import HapticClient, make_haptic_interface
 from hapticore.haptic import _haptic_server_alive  # noqa: PLC2701 — testing internal probe
@@ -137,3 +138,53 @@ class TestHapticServerLifecycle:
             if manual_proc.poll() is None:
                 manual_proc.terminate()
                 manual_proc.wait(timeout=5.0)
+
+
+class TestNonFiniteFieldParams:
+    """The server must reject NaN field params and stay usable afterwards."""
+
+    def test_nan_stiffness_rejected_then_valid_field_accepted(self) -> None:
+        assert _SERVER_BINARY is not None  # guaranteed by pytestmark
+        cfg = _make_cfg(_SERVER_BINARY)
+        zmq_cfg = _make_zmq_cfg()
+
+        with make_haptic_interface(cfg, zmq_cfg) as haptic:
+            assert isinstance(haptic, HapticClient)
+
+            bad = haptic.send_command(Command(
+                command_id="nan-1",
+                method="set_force_field",
+                params={
+                    "type": "spring_damper",
+                    "params": {"stiffness": float("nan"), "damping": 1.0},
+                },
+            ))
+            assert not bad.success
+
+            good = haptic.send_command(Command(
+                command_id="valid-1",
+                method="set_force_field",
+                params={
+                    "type": "spring_damper",
+                    "params": {"stiffness": 100.0, "damping": 1.0},
+                },
+            ))
+            assert good.success, good.error
+
+
+class TestNonFiniteCliArgs:
+    """Numeric CLI flags must reject NaN and infinity at startup."""
+
+    @pytest.mark.parametrize("value", ["nan", "inf"])
+    @pytest.mark.parametrize("flag", ["--force-limit", "--pub-rate", "--effector-mass"])
+    def test_non_finite_flag_exits_nonzero(self, flag: str, value: str) -> None:
+        assert _SERVER_BINARY is not None  # guaranteed by pytestmark
+        result = subprocess.run(
+            [str(_SERVER_BINARY), flag, value],
+            capture_output=True,
+            text=True,
+            timeout=10.0,
+            check=False,
+        )
+        assert result.returncode != 0
+        assert flag in result.stderr

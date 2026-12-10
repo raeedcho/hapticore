@@ -8,6 +8,7 @@ polls haptic state, checks timers, and dispatches triggers.
 from __future__ import annotations
 
 import logging
+import math
 import random
 import signal
 import threading
@@ -269,6 +270,12 @@ class TaskController:
                     f"got {type(value).__name__}"
                 )
             value = float(value)
+            # NaN fails every ``<``/``>`` bounds comparison below and would
+            # pass them silently; infinity is never a valid parameter either.
+            if not math.isfinite(value):
+                raise ValueError(
+                    f"Parameter '{name}' must be finite, got {value}"
+                )
         elif expected_type is int:
             # Require real ints, excluding bool
             if not isinstance(value, int) or isinstance(value, bool):

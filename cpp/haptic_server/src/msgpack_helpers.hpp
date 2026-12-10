@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <cstddef>
 
 #include <msgpack.hpp>
@@ -10,10 +11,13 @@
 
 namespace haptic {
 
+/// Read a numeric msgpack value.  Returns false for non-numeric types and for
+/// non-finite floats (NaN, +/-inf), so no field can accept them.
 inline bool try_get_double(const msgpack::object& obj, double& out) {
     switch (obj.type) {
         case msgpack::type::FLOAT64:
         case msgpack::type::FLOAT32:
+            if (!std::isfinite(obj.via.f64)) return false;
             out = obj.via.f64;
             return true;
         case msgpack::type::POSITIVE_INTEGER:

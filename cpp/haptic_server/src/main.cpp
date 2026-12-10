@@ -99,8 +99,8 @@ int main(int argc, char* argv[]) {
                 std::cerr << "Error: --pub-rate requires a numeric value\n";
                 return EXIT_FAILURE;
             }
-            if (pub_rate <= 0.0) {
-                std::cerr << "Error: --pub-rate must be positive\n";
+            if (!std::isfinite(pub_rate) || pub_rate <= 0.0) {
+                std::cerr << "Error: --pub-rate must be a positive finite number\n";
                 return EXIT_FAILURE;
             }
         } else if (arg == "--force-limit" && i + 1 < argc) {
@@ -110,8 +110,8 @@ int main(int argc, char* argv[]) {
                 std::cerr << "Error: --force-limit requires a numeric value\n";
                 return EXIT_FAILURE;
             }
-            if (force_limit <= 0.0) {
-                std::cerr << "Error: --force-limit must be positive\n";
+            if (!std::isfinite(force_limit) || force_limit <= 0.0) {
+                std::cerr << "Error: --force-limit must be a positive finite number\n";
                 return EXIT_FAILURE;
             }
         } else if (arg == "--cpu-core" && i + 1 < argc) {
@@ -132,8 +132,8 @@ int main(int argc, char* argv[]) {
                 std::cerr << "Error: --effector-mass requires a numeric value\n";
                 return EXIT_FAILURE;
             }
-            if (effector_mass <= 0.0) {
-                std::cerr << "Error: --effector-mass must be positive\n";
+            if (!std::isfinite(effector_mass) || effector_mass <= 0.0) {
+                std::cerr << "Error: --effector-mass must be a positive finite number\n";
                 return EXIT_FAILURE;
             }
         } else if (arg == "--no-calibrate") {

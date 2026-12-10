@@ -80,6 +80,7 @@ The environment is already set up: locally by the human, in Copilot's cloud by .
 - `update_params()` must reject stiffness above 3000 N/m, which is unstable at 4 kHz.
 - msgpack structs use `MSGPACK_DEFINE_MAP` (named keys), never `MSGPACK_DEFINE_ARRAY`.
 - Guard wall-clock timing assertions with `#ifdef __linux__`, because sleeps on macOS runners are unreliable.
+- Check numbers with `math.isfinite` / `std::isfinite` before range checks: NaN fails every comparison, so `x < min` or `x > max` lets it through.
 - A new force field needs:
   - the C++ class, with parameter validation;
   - tests in `cpp/haptic_server/tests/test_force_fields.cpp`;

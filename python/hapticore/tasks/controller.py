@@ -16,7 +16,6 @@ import time
 from collections.abc import Mapping
 from typing import Any
 
-import zmq
 from transitions import Machine
 
 from hapticore.core.distributions import (
@@ -34,12 +33,11 @@ from hapticore.core.interfaces import (
 )
 from hapticore.core.messages import (
     TOPIC_EVENT,
-    TOPIC_PARAM,
     ParamUpdate,
     StateTransition,
     serialize,
 )
-from hapticore.core.messaging import EventPublisher, drain_sub_messages
+from hapticore.core.messaging import EventPublisher
 from hapticore.tasks.base import BaseTask
 from hapticore.tasks.timer import TimerManager
 from hapticore.tasks.trial_manager import TrialManager
@@ -48,6 +46,17 @@ logger = logging.getLogger(__name__)
 
 # isinstance() needs the concrete classes; ``Distribution`` is an Annotated union.
 _DISTRIBUTION_TYPES = (Uniform, TruncatedNormal, TruncatedExponential, Choice)
+
+
+class ParamUpdateError(ValueError):
+    """A mid-session parameter request failed validation; nothing was queued.
+
+    ``errors`` maps each failing parameter name to its message.
+    """
+
+    def __init__(self, errors: dict[str, str]) -> None:
+        self.errors = errors
+        super().__init__("; ".join(f"{k}: {v}" for k, v in errors.items()))
 
 
 class TaskController:
@@ -81,16 +90,10 @@ class TaskController:
         params: dict[str, Any] | None = None,
         poll_rate_hz: float = 100.0,
         *,
-        zmq_context: zmq.Context[Any] | None = None,
-        event_address: str | None = None,
         param_rng: random.Random | None = None,
     ) -> None:
         if poll_rate_hz <= 0:
             raise ValueError(f"poll_rate_hz must be positive, got {poll_rate_hz}")
-        if (zmq_context is None) != (event_address is None):
-            raise ValueError(
-                "zmq_context and event_address must both be provided or both None"
-            )
         self.task = task
         self.haptic = haptic
         self.display = display
@@ -103,16 +106,17 @@ class TaskController:
         # Configured value of every parameter: a validated scalar or a
         # validated distribution (ADR-018). Filled by setup().
         self._configured: dict[str, Any] = {}
+        # Configured values as of setup(); the panel's restore target.
+        self._setup_configured: dict[str, Any] = {}
+        # Validated values requested mid-session, at most one per parameter.
+        # Applied at the next trial start (ADR-021).
+        self._pending: dict[str, Any] = {}
         self.timer = TimerManager()
         self.poll_rate_hz = poll_rate_hz
         self._running = False
         self._stop_requested = False
         self._trial_ended = False
         self._machine: Machine | None = None
-        self._zmq_context = zmq_context
-        self._event_address = event_address
-        self._param_sub: zmq.Socket[Any] | None = None
-        self._pending_param_updates: list[ParamUpdate] = []
         # Test synchronization point: set after the SIGINT handler is
         # installed in run(), cleared when restored.  Allows tests to wait
         # until it's safe to send SIGINT without a race.
@@ -154,13 +158,6 @@ class TaskController:
             timer_manager=self.timer,
         )
 
-        # Subscribe to TOPIC_PARAM for mid-session parameter updates
-        if self._zmq_context is not None and self._event_address is not None:
-            self._param_sub = self._zmq_context.socket(zmq.SUB)
-            self._param_sub.setsockopt(zmq.LINGER, 0)
-            self._param_sub.connect(self._event_address)
-            self._param_sub.subscribe(TOPIC_PARAM)
-
     def _validate_params(self) -> dict[str, Any]:
         """Validate and merge task parameters against ParamSpec definitions.
 
@@ -192,6 +189,8 @@ class TaskController:
             else:
                 result[name] = configured[name]
         self._configured = configured
+        self._setup_configured = dict(configured)
+        self._pending = {}
         return result
 
     def _validate_configured(self, name: str, value: Any) -> Any:
@@ -246,6 +245,49 @@ class TaskController:
         draw; see ``task.params`` for those.
         """
         return {k: self._dump_configured(v) for k, v in self._configured.items()}
+
+    @property
+    def setup_params(self) -> dict[str, Any]:
+        """Configured value of every parameter as of ``setup()``, JSON-native."""
+        return {k: self._dump_configured(v) for k, v in self._setup_configured.items()}
+
+    @property
+    def pending_params(self) -> dict[str, Any]:
+        """Requested values waiting for the next trial start, JSON-native."""
+        return {k: self._dump_configured(v) for k, v in self._pending.items()}
+
+    def request_param_updates(self, updates: Mapping[str, Any]) -> None:
+        """Queue mid-session parameter changes for the next trial start (ADR-021).
+
+        Every entry is validated first: the name is known, the parameter is
+        editable, and the value passes the checks a configured value passes at
+        setup. If any entry fails, raises ``ParamUpdateError`` and queues
+        nothing. Otherwise a value replaces any pending value for its
+        parameter, and a value equal to the current configured value withdraws
+        the pending one.
+
+        Call only from the thread that calls ``tick()``.
+        """
+        errors: dict[str, str] = {}
+        validated: dict[str, Any] = {}
+        for name, value in updates.items():
+            if name not in self._configured:
+                errors[name] = f"Unknown parameter '{name}'"
+                continue
+            if not self.task.PARAMS[name].editable:
+                errors[name] = f"Parameter '{name}' is not editable"
+                continue
+            try:
+                validated[name] = self._validate_configured(name, value)
+            except (TypeError, ValueError) as exc:
+                errors[name] = str(exc)
+        if errors:
+            raise ParamUpdateError(errors)
+        for name, value in validated.items():
+            if value == self._configured[name]:
+                self._pending.pop(name, None)
+            else:
+                self._pending[name] = value
 
     def _draw_params(self) -> None:
         """Draw one value per distributional parameter into ``task.params``."""
@@ -423,25 +465,6 @@ class TaskController:
         if not self._running:
             return False
 
-        # Poll for param updates (non-blocking)
-        if self._param_sub is not None:
-            for msg in drain_sub_messages(self._param_sub):
-                if not isinstance(msg, dict):
-                    continue
-                if msg.get("__msg_type__") == "ParamUpdate":
-                    try:
-                        update = ParamUpdate(
-                            timestamp=msg["timestamp"],
-                            trial_number=msg["trial_number"],
-                            param=msg["param"],
-                            old_value=msg["old_value"],
-                            new_value=msg["new_value"],
-                        )
-                    except (TypeError, KeyError):
-                        logger.warning("Skipping malformed ParamUpdate message")
-                        continue
-                    self._pending_param_updates.append(update)
-
         # 1. Read haptic state
         haptic_state = self.haptic.get_latest_state()
 
@@ -478,9 +501,6 @@ class TaskController:
         """Clean up resources."""
         self.task.cleanup()
         self.timer.cancel_all()
-        if self._param_sub is not None:
-            self._param_sub.close()
-            self._param_sub = None
 
     def _on_state_change(self, event: Any) -> None:
         """Callback invoked by the transitions library after every state change.
@@ -532,53 +552,35 @@ class TaskController:
         return True
 
     def _apply_pending_params(self) -> None:
-        """Apply queued ParamUpdate messages to the configured values.
+        """Apply the pending values, validated when requested, at a trial start.
 
-        For each pending update, validates the param name and value (a scalar
-        or a distribution spec) against its ParamSpec, then applies it.
-        Publishes an applied ParamUpdate on TOPIC_EVENT so the event stream
-        records when the change actually took effect (which may differ from when
-        the user requested it).
+        Publishes one applied ParamUpdate per changed parameter on TOPIC_EVENT
+        so the event stream records when the change actually took effect.
         """
-        if not self._pending_param_updates:
+        if not self._pending:
             return
 
-        for update in self._pending_param_updates:
-            if update.param not in self._configured:
-                logger.warning(
-                    "Ignoring ParamUpdate for unknown param '%s'",
-                    update.param,
-                )
-                continue
-            try:
-                validated = self._validate_configured(update.param, update.new_value)
-            except (TypeError, ValueError) as exc:
-                logger.warning(
-                    "Ignoring invalid ParamUpdate for '%s': %s", update.param, exc,
-                )
-                continue
-            actual_old = self._dump_configured(self._configured[update.param])
+        for name, validated in self._pending.items():
+            actual_old = self._dump_configured(self._configured[name])
             actual_new = self._dump_configured(validated)
-            self._configured[update.param] = validated
+            self._configured[name] = validated
             if not isinstance(validated, _DISTRIBUTION_TYPES):
                 # A constant takes effect now; distributions are drawn next.
-                self.task.params[update.param] = validated
+                self.task.params[name] = validated
             logger.info(
                 "Param '%s' changed: %s -> %s (applied at trial %d)",
-                update.param,
+                name,
                 actual_old,
                 actual_new,
                 self.trial_manager.current_trial,
             )
-            # Re-publish on TOPIC_EVENT so the event stream has a record
-            # of when the param change actually took effect.
             applied = ParamUpdate(
                 timestamp=time.monotonic(),
                 trial_number=self.trial_manager.current_trial,
-                param=update.param,
+                param=name,
                 old_value=actual_old,
                 new_value=actual_new,
             )
             self.event_publisher.publish(TOPIC_EVENT, serialize(applied))
 
-        self._pending_param_updates.clear()
+        self._pending.clear()

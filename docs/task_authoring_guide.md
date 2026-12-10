@@ -40,12 +40,21 @@ class CenterOutTask(BaseTask):
                                  description="Number of peripheral targets"),
         "target_distance": ParamSpec(type=float, default=0.08, unit="m",
                                      description="Distance from center to target"),
-        "target_radius": ParamSpec(type=float, default=0.015, unit="m"),
-        "hold_time": ParamSpec(type=float, default=0.5, unit="s"),
-        "reach_timeout": ParamSpec(type=float, default=2.0, unit="s"),
-        "iti_duration": ParamSpec(type=float, default=1.0, unit="s"),
+        "target_radius": ParamSpec(type=float, default=0.015, unit="m",
+                                   min=0.001, max=0.05, editable=True,
+                                   description="Radius of acceptance zone for targets"),
+        "hold_time": ParamSpec(type=float, default=0.5, unit="s", min=0.0, max=10.0,
+                               randomizable=True,
+                               description="Required hold duration at center and target"),
+        "reach_timeout": ParamSpec(type=float, default=2.0, unit="s", min=0.0, max=30.0,
+                                   editable=True,
+                                   description="Maximum time to reach the peripheral target"),
+        "iti_duration": ParamSpec(type=float, default=1.0, unit="s", min=0.0, max=30.0,
+                                  randomizable=True,
+                                  description="Inter-trial interval duration"),
         "reward_ms": ParamSpec(type=int, default=100, min=1, max=1000, unit="ms",
-                              description="Reward solenoid pulse duration"),
+                               editable=True,
+                               description="Reward solenoid pulse duration"),
     }
 
     STATES = [
@@ -274,9 +283,27 @@ Config layers merge a spec key by key, like any other mapping. Overriding only `
 - Segment `active_params` and `params.tsv`: the *configured* values (a scalar or a spec), and when they changed.
 - `config_snapshot` in the receipt: the configuration at session start.
 
+### Editable parameters
+
+The experimenter can change a parameter mid-session from the Control Center's Parameters panel only if the task author allows it. Set `editable=True` on its `ParamSpec`, with both `min` and `max`; only `int` and `float` parameters qualify, the same rule as `randomizable`. `randomizable=True` already makes a parameter editable.
+
+```python
+"reward_ms": ParamSpec(
+    type=int, default=100, min=1, max=1000, unit="ms", editable=True,
+),
+```
+
+Everything else stays read-only. Leave a parameter non-editable when its safe range depends on other parameters, as with the stiffness and damping of a force field (ADR-010). If an editable parameter reaches a force field, its `min` and `max` must be at least as strict as that field's `update_params()` checks, because the server keeps the previous field when it rejects one and the task never sees the error.
+
 ### Mid-session updates
 
-A `ParamUpdate` may carry a scalar or a spec for a randomizable parameter, so a parameter can switch between constant and distributional. It is validated like config values (an invalid update is logged and ignored) and applies at the next trial boundary.
+See [ADR-021](adr/021-mid-session-parameter-editing.md) for the design.
+
+- The Parameters panel stages edits and submits them as one batch by calling `TaskController.request_param_updates()`. A value is a scalar or, for a randomizable parameter, a distribution spec, so a parameter can switch between constant and distributional.
+- The controller validates the whole batch when it is submitted: the name must be known, the parameter editable, and the value valid as a config value would be. If any entry fails, it raises `ParamUpdateError`, whose `errors` maps each failing parameter to a message, and queues nothing.
+- At most one value is pending per parameter. A new request replaces it, and a request equal to the current configured value withdraws it.
+- Pending values apply at the next trial start, which includes the first trial after Start Trials. Each changed parameter produces one `ParamUpdate` on the event bus and a row in `params.tsv`. Replaced or withdrawn requests leave no record.
+- Task code needs nothing special: read `self.params` as usual.
 
 ### Seed
 

@@ -24,20 +24,19 @@ import os
 import time
 import uuid
 from itertools import pairwise
-from typing import Any, Generator
+from typing import Any, Generator, get_args
 
 import msgpack
 import pytest
 import zmq
 
-from hapticore.core.config import RippleRecordingConfig, TeensyConfig
+from hapticore.core.config import EventCodeByte, RippleRecordingConfig, TeensyConfig
 from hapticore.core.messages import HapticState
 from hapticore.recording.xipppy_client import XipppyClient
 from hapticore.sync import protocol
 from hapticore.sync.teensy_serial import TeensySerialClient
 
 from .ripple_digin import DiginRecorder, sma_edges
-
 
 # ---------------------------------------------------------------------------
 # pytest command-line options
@@ -61,6 +60,13 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "--teensy-port",
         default=TeensyConfig().port,
         help="Serial port of the Teensy sync hub (default: %(default)s)",
+    )
+    parser.addoption(
+        "--event-code-byte",
+        default=RippleRecordingConfig().event_code_byte,
+        choices=get_args(EventCodeByte),
+        help="Byte of the Scout's parallel word that carries the Teensy's event-code "
+             "bits: 'low' = inputs D1-D8, 'high' = D9-D16 (ADR-020; default: %(default)s)",
     )
 
 
@@ -225,7 +231,8 @@ def bench(teensy: TeensySerialClient, ripple: DiginRecorder) -> None:
     if not edges:
         pytest.fail(
             f"Bench check failed: no SMA1 events arrived in {_BENCH_SYNC_RUN_S} s of sync "
-            "output. Check the wiring: Teensy pin 2 → Scout DIO BNC Input 1, with a shared "
+            "output. Check the wiring: Teensy SYNC_PULSE (firmware/teensy/src/pins.h) → Scout "
+            "DIO BNC Input 1, with a shared "
             "ground (docs/teensy-bringup.md, Step 2). Also check that Trellis is running and "
             "that --teensy-port is the sync hub.",
             pytrace=False,

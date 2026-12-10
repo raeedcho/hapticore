@@ -44,6 +44,7 @@ recording:
     operator_id: 129
     auto_stop_time_s: 7200
     trellis_data_dir: "/data"
+    event_code_byte: high  # D-sub cable lands on Scout inputs D9-D16 (ADR-020)
 
 sync:
   backend: "teensy"  # one of: mock | teensy

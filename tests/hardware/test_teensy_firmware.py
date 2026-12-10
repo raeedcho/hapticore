@@ -4,9 +4,12 @@ The Teensy's outputs are wired to the Scout's digital inputs, and the tests read
 what the Scout captured through ``xipppy.digin()`` (see ``ripple_digin.py``).
 
 Prerequisites:
-    1. The bench is wired per docs/teensy-bringup.md: sync pin 2 to Scout DIO BNC
-       Input 1; event-code data pins 14-21 and strobe pin 22 to the Scout's
-       parallel port (data bits 0-7 and Strobe A); grounds shared.
+    1. The bench is wired per docs/teensy-bringup.md: the Teensy's SYNC_PULSE pin
+       to Scout DIO BNC Input 1; the EVENT_CODE_BIT0-7 pins to the Scout inputs
+       that ``--event-code-byte`` names, and EVENT_CODE_STROBE to Strobe A (SA);
+       grounds shared. Pin numbers are in firmware/teensy/src/pins.h. By default
+       the data inputs are D9-D16 in the Grapevine manual's labels, which are
+       bits 8-15 of the parallel word (ADR-020).
     2. Trellis is running, with the parallel port in its default
        capture-on-strobe mode (ADR-014).
     3. xipppy is installed (``pixi run check-xipppy``).
@@ -16,7 +19,8 @@ Run (takes about 10 s):
 
     pixi run test-hardware -k teensy
 
-Add ``--teensy-port /dev/ttyACM1`` if the Teensy is not on the default port.
+Add ``--teensy-port /dev/ttyACM1`` if the Teensy is not on the default port, and
+``--event-code-byte low`` if the data wires go to inputs D1-D8.
 The ``bench`` fixture runs first. If the Scout cannot see the Teensy's sync
 output, it fails every test in this module at once, with the likely cause.
 """
@@ -29,6 +33,8 @@ from itertools import pairwise
 
 import pytest
 
+from hapticore.core.config import EventCodeByte
+from hapticore.recording.event_codes import decode_ripple_event_code
 from hapticore.sync import protocol
 from hapticore.sync.teensy_serial import TeensySerialClient
 
@@ -57,7 +63,24 @@ def _hex(values: Sequence[int], limit: int = 16) -> str:
 # timing markers.
 
 
-def test_event_code_walking_bits(teensy: TeensySerialClient, ripple: DiginRecorder) -> None:
+def _decode(value: int, byte: EventCodeByte) -> str:
+    """Decoded code of a raw word as text, or the decode error."""
+    try:
+        return str(decode_ripple_event_code(value, byte))
+    except ValueError as exc:
+        return f"decode error: {exc}"
+
+
+@pytest.fixture
+def event_code_byte(request: pytest.FixtureRequest) -> EventCodeByte:
+    """The ``--event-code-byte`` option (ADR-020)."""
+    byte: EventCodeByte = request.config.getoption("--event-code-byte")
+    return byte
+
+
+def test_event_code_walking_bits(
+    teensy: TeensySerialClient, ripple: DiginRecorder, event_code_byte: EventCodeByte
+) -> None:
     """Each data line arrives as exactly one code, with only its own bit set.
 
     The failure message lists all eight bits, so a single run shows the whole
@@ -71,31 +94,67 @@ def test_event_code_walking_bits(teensy: TeensySerialClient, ripple: DiginRecord
         ripple.wait(0.1)
         received[sent] = [code.value for code in parallel_codes(ripple.events())]
 
-    if any(values != [sent] for sent, values in received.items()):
-        rows = "\n".join(
-            f"  bit {sent.bit_length() - 1}: 0x{sent:04X} → {_hex(values)}"
-            + ("" if values == [sent] else "   ← wrong")
-            for sent, values in received.items()
+    def decoded_ok(sent: int, values: list[int]) -> bool:
+        if len(values) != 1:
+            return False
+        try:
+            return decode_ripple_event_code(values[0], event_code_byte) == sent
+        except ValueError:
+            return False
+
+    if not all(decoded_ok(sent, values) for sent, values in received.items()):
+        rows = []
+        for sent, values in received.items():
+            row = f"  bit {sent.bit_length() - 1}: 0x{sent:04X} → {_hex(values)}"
+            if not decoded_ok(sent, values):
+                decoded = ", ".join(_decode(value, event_code_byte) for value in values[:4])
+                row += f"   ← wrong (decoded: {decoded or 'nothing'})"
+            rows.append(row)
+        shifted = all(v == [s << 8] for s, v in received.items()) or all(
+            v == [s] for s, v in received.items()
         )
+        if shifted:
+            hint = (
+                "Every bit arrives shifted by 8: the cable and --event-code-byte "
+                f"(currently '{event_code_byte}') disagree. Pass the other value, or "
+                "move the data wires to the other byte (ADR-020). "
+            )
+        else:
+            hint = (
+                "A wrong value means a swapped, open, or shorted data wire, or a nonzero "
+                "unused byte. 'none' means no code arrived at all: check the strobe wire "
+                "(Teensy EVENT_CODE_STROBE, firmware/teensy/src/pins.h → Strobe A) and "
+                "that Trellis captures on the strobe. "
+            )
+        table = "\n".join(rows)
         pytest.fail(
-            "Each walking-bit event code must arrive as exactly one code whose 16-bit "
-            f"value equals what was sent (sent → received):\n{rows}\n"
-            "A code in the high byte (0x0100 and up) means the data wires reach the Scout's "
-            "parallel bits 8-15 instead of 0-7. Another wrong value means a swapped, open, "
-            "or shorted data wire. 'none' means no code arrived at all: check the strobe wire "
-            "(Teensy pin 22 → Strobe A) and that Trellis captures on the strobe. "
+            "Each walking-bit event code must arrive as exactly one code that decodes "
+            f"(--event-code-byte {event_code_byte}) to what was sent (sent → received raw "
+            f"16-bit word):\n{table}\n{hint}"
+            "Data pins are EVENT_CODE_BIT0-7 in firmware/teensy/src/pins.h. "
             "D-sub pinout: docs/teensy-bringup.md, Step 5.",
             pytrace=False,
         )
 
 
-def test_event_code_all_values(teensy: TeensySerialClient, ripple: DiginRecorder) -> None:
+def test_event_code_all_values(
+    teensy: TeensySerialClient, ripple: DiginRecorder, event_code_byte: EventCodeByte
+) -> None:
     """Codes 0-255 sent in one write arrive once each, in order, 2 ms apart (ADR-014)."""
     ripple.clear()
     teensy.write(b"".join(protocol.format_event_code(value) for value in range(N_CODES)))
     ripple.wait(1.0)
     codes = parallel_codes(ripple.events())
-    values = [code.value for code in codes]
+    values = []
+    for position, code in enumerate(codes):
+        try:
+            values.append(decode_ripple_event_code(code.value, event_code_byte))
+        except ValueError as exc:
+            pytest.fail(
+                f"Code at position {position} has raw word 0x{code.value:04X} that does not "
+                f"decode with --event-code-byte {event_code_byte}: {exc}",
+                pytrace=False,
+            )
     expected = list(range(N_CODES))
 
     if len(codes) > N_CODES:
@@ -112,11 +171,11 @@ def test_event_code_all_values(teensy: TeensySerialClient, ripple: DiginRecorder
             (i for i, (got, want) in enumerate(zip(values, expected, strict=False)) if got != want),
             len(values),
         )
-        got = f"0x{values[first]:04X}" if first < len(values) else "nothing"
+        got = str(values[first]) if first < len(values) else "nothing"
         pytest.fail(
             f"{len(codes)} codes arrived for the {N_CODES} sent, and they are not 0-255 in "
-            f"order. First difference at position {first}: expected 0x{expected[first]:04X}, "
-            f"got {got}. Missing: {_hex(missing)}. Unexpected: {_hex(unexpected)}.",
+            f"order. First difference at position {first}: expected {expected[first]}, "
+            f"got {got}. Missing: {missing[:16]}. Unexpected: {unexpected[:16]}.",
             pytrace=False,
         )
 

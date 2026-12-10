@@ -217,6 +217,9 @@ class DisplayConfig(BaseModel):
     )
 
 
+EventCodeByte = Literal["low", "high"]
+
+
 class RippleRecordingConfig(BaseModel):
     """Ripple Grapevine recording-control settings.
 
@@ -250,6 +253,14 @@ class RippleRecordingConfig(BaseModel):
                     "path (e.g. 'C:\\\\Users\\\\Trellis\\\\dataFiles'). "
                     "SessionManager (Phase 5C) combines this with the session "
                     "subdirectory to build file_name_base for xipppy.trial().",
+    )
+    event_code_byte: EventCodeByte = Field(
+        default="high",
+        description="Which byte of the Scout's 16-bit parallel word carries the "
+                    "Teensy's 8 event-code bits. Teensy bit k sets parallel-word "
+                    "bit k for 'low' (Grapevine input D(k+1)), or bit k+8 for "
+                    "'high' (input D(k+9)). Must match the rig's D-sub cable. "
+                    "See docs/adr/020-ripple-event-code-byte.md.",
     )
 
 

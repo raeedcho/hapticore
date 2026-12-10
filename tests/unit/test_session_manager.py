@@ -942,6 +942,12 @@ class TestMultiSegmentRecording:
             finally:
                 mgr.stop()
 
+        # The receipt's config snapshot carries the rule for decoding event codes (ADR-020).
+        assert mgr.session_dir is not None
+        with (mgr.session_dir / "session_receipt.json").open() as f:
+            receipt = json.load(f)
+        assert receipt["config_snapshot"]["recording"]["ripple"]["event_code_byte"] == "high"
+
     def test_segment_receipt_written(
         self, minimal_config_with_logging: ExperimentConfig,
     ) -> None:

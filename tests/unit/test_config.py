@@ -448,6 +448,16 @@ class TestRecordingConfigRipple:
         with pytest.raises(ValidationError):
             RippleRecordingConfig(operator_id=256)
 
+    def test_event_code_byte_defaults_to_high(self) -> None:
+        assert RippleRecordingConfig().event_code_byte == "high"
+
+    def test_event_code_byte_accepts_low(self) -> None:
+        assert RippleRecordingConfig(event_code_byte="low").event_code_byte == "low"
+
+    def test_event_code_byte_rejects_invalid(self) -> None:
+        with pytest.raises(ValidationError):
+            RippleRecordingConfig(event_code_byte="middle")  # type: ignore[arg-type]
+
     def test_operator_id_lower_bound(self) -> None:
         with pytest.raises(ValidationError):
             RippleRecordingConfig(operator_id=-1)

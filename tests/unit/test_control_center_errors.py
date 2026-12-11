@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import signal
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -133,6 +134,24 @@ class TestExcepthook:
             hook(*_raise_at_site(KeyboardInterrupt()))  # type: ignore[arg-type]
         stop.assert_not_called()
         quit_mock.assert_called_once_with()
+
+    @pytest.mark.parametrize("exc", [KeyboardInterrupt(), SystemExit(0)])
+    def test_interrupt_ignores_sigint_before_stopping_session(
+        self, window: ControlCenterWindow, exc: BaseException,
+    ) -> None:
+        stop = _bind_running_session(window)
+        calls = MagicMock()
+        calls.attach_mock(stop, "stop")
+        hook = make_excepthook(window)
+        with (
+            patch.object(QApplication, "quit"),
+            patch.object(app_module.signal, "signal") as sig_mock,
+        ):
+            calls.attach_mock(sig_mock, "signal")
+            hook(*_raise_at_site(exc))  # type: ignore[arg-type]
+        sig_mock.assert_called_once_with(signal.SIGINT, signal.SIG_IGN)
+        names = [c[0] for c in calls.mock_calls]
+        assert names.index("signal") < names.index("stop")
 
 
 class TestRunControlCenter:

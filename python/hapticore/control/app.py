@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import signal
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -243,6 +244,9 @@ def make_excepthook(
         tb: TracebackType | None,
     ) -> None:
         if issubclass(exc_type, (KeyboardInterrupt, SystemExit)):
+            # Teardown can take seconds; ignore further Ctrl+C so it can't be
+            # interrupted halfway. The app is quitting, so don't restore it.
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
             if window.session_panel.session is not None:
                 window.session_panel.stop_session()
             QApplication.quit()

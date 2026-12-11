@@ -91,7 +91,7 @@ class TestSessionPanel:
             assert not panel._stop_block_btn.isEnabled()
             assert not panel._stop_trial_btn.isEnabled()
         finally:
-            panel._on_stop_session()
+            panel.stop_session()
 
     def test_start_session_emits_signal(
         self, qapp: QApplication, minimal_config: ExperimentConfig
@@ -103,7 +103,7 @@ class TestSessionPanel:
             panel.start_session(minimal_config)
             assert len(captured) == 1
         finally:
-            panel._on_stop_session()
+            panel.stop_session()
 
     def test_start_session_failure_shows_error(
         self,
@@ -161,7 +161,7 @@ class TestSessionPanel:
             assert panel._stop_trial_btn.isEnabled()
             assert not panel._start_trials_btn.isEnabled()
         finally:
-            panel._on_stop_session()
+            panel.stop_session()
 
     def test_stop_trials_enables_restart(
         self, qapp: QApplication, minimal_config: ExperimentConfig
@@ -178,7 +178,7 @@ class TestSessionPanel:
             assert statuses[-1] == ("Paused", False)
             assert panel.session is not None
         finally:
-            panel._on_stop_session()
+            panel.stop_session()
 
     def test_stop_session_clears_all(
         self, qapp: QApplication, minimal_config: ExperimentConfig
@@ -186,7 +186,7 @@ class TestSessionPanel:
         panel = SessionPanel()
         statuses = _capture(panel)
         panel.start_session(minimal_config)
-        panel._on_stop_session()
+        panel.stop_session()
         assert not panel._start_trials_btn.isEnabled()
         assert not panel._stop_block_btn.isEnabled()
         assert not panel._stop_trial_btn.isEnabled()
@@ -202,7 +202,7 @@ class TestSessionPanel:
         captured: list[object] = []
         panel.session_stopped.connect(lambda: captured.append(True))
         panel.start_session(minimal_config)
-        panel._on_stop_session()
+        panel.stop_session()
         assert len(captured) == 1
 
     def test_start_button_reenabled_on_failure(

@@ -64,7 +64,7 @@ class SessionPanel(QWidget):
         self._start_trials_btn.clicked.connect(self._on_start_trials)
         self._stop_block_btn.clicked.connect(self._on_stop_after_block)
         self._stop_trial_btn.clicked.connect(self._on_stop_after_trial)
-        self._stop_session_btn.clicked.connect(self._on_stop_session)
+        self._stop_session_btn.clicked.connect(self.stop_session)
 
     # ------------------------------------------------------------------
     # Public API
@@ -172,7 +172,14 @@ class SessionPanel(QWidget):
         if self._controller is None:
             return
         self._controller.trial_manager.clear_stop_request()
-        if not self._controller.start_first_trial():
+        try:
+            started = self._controller.start_first_trial()
+        except Exception:  # noqa: BLE001
+            logger.exception("Error starting first trial — stopping session")
+            self.stop_session()
+            self._set_status("Error: could not start trials (see log)", is_error=True)
+            return
+        if not started:
             self._set_status("No more trials to run")
             return
         self._tick_timer = QTimer(self)
@@ -194,7 +201,7 @@ class SessionPanel(QWidget):
             still_running = self._controller.tick()
         except Exception:  # noqa: BLE001
             logger.exception("Error during tick — stopping session")
-            self._on_stop_session()
+            self.stop_session()
             self._set_status("Error: tick failed (see log)", is_error=True)
             return
         if not still_running:
@@ -226,7 +233,7 @@ class SessionPanel(QWidget):
         self._set_status(reason)
         self.trials_stopped.emit()
 
-    def _on_stop_session(self) -> None:
+    def stop_session(self) -> None:
         """Tear down everything: stop trials if running, then end the session."""
         # Stop tick timer if trials are running
         trials_were_running = self._tick_timer is not None

@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import logging
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from types import TracebackType
 
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QCloseEvent
 from PyQt6.QtWidgets import (
     QApplication,
     QGroupBox,
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMessageBox,
     QScrollArea,
     QSplitter,
     QToolButton,
@@ -26,7 +31,10 @@ from hapticore.control.session_panel import SessionPanel
 from hapticore.control.status_strip import ElidedLabel, StatusStrip
 from hapticore.core.config import ExperimentConfig
 
+logger = logging.getLogger(__name__)
+
 _DEFAULT_WIDTH = 1200
+_UNEXPECTED_ERROR_TEXT = "Error: unexpected error (see log)"
 
 
 class ControlCenterWindow(QMainWindow):
@@ -146,6 +154,26 @@ class ControlCenterWindow(QMainWindow):
         self.session_panel.status_changed.connect(self.status_strip.set_session_status)
         self.recording_panel.status_changed.connect(self.status_strip.set_recording_status)
 
+    def closeEvent(self, a0: QCloseEvent | None) -> None:  # noqa: N802
+        """Close directly with no session; otherwise confirm and stop it first."""
+        if a0 is None:
+            return
+        if self.session_panel.session is None:
+            a0.accept()
+            return
+        answer = QMessageBox.question(
+            self,
+            "Session running",
+            "A session is running. Stop it and quit?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self.session_panel.stop_session()
+            a0.accept()
+        else:
+            a0.ignore()
+
     def _on_config_validated(self, config: ExperimentConfig) -> None:
         """Enable the Start Session button when a config is validated."""
         self.config_panel.start_session_btn.setEnabled(True)
@@ -198,10 +226,58 @@ class ControlCenterWindow(QMainWindow):
         self.notes_group.setEnabled(False)
 
 
+def make_excepthook(
+    window: ControlCenterWindow,
+) -> Callable[[type[BaseException], BaseException, TracebackType | None], None]:
+    """Build a ``sys.excepthook`` that keeps the Control Center alive.
+
+    ``KeyboardInterrupt`` and ``SystemExit`` stop the session (if any) and quit.
+    Any other exception is logged once per distinct origin and shown in the
+    status strip; the session keeps running.
+    """
+    seen: set[tuple[type[BaseException], str, int]] = set()
+
+    def hook(
+        exc_type: type[BaseException],
+        exc: BaseException,
+        tb: TracebackType | None,
+    ) -> None:
+        if issubclass(exc_type, (KeyboardInterrupt, SystemExit)):
+            if window.session_panel.session is not None:
+                window.session_panel.stop_session()
+            QApplication.quit()
+            return
+        innermost = tb
+        while innermost is not None and innermost.tb_next is not None:
+            innermost = innermost.tb_next
+        if innermost is not None:
+            key = (
+                exc_type,
+                innermost.tb_frame.f_code.co_filename,
+                innermost.tb_lineno,
+            )
+        else:
+            key = (exc_type, "", 0)
+        if key not in seen:
+            seen.add(key)
+            logger.error(
+                "Unexpected exception in Control Center",
+                exc_info=(exc_type, exc, tb),
+            )
+        window.status_strip.set_session_status(_UNEXPECTED_ERROR_TEXT, True)
+
+    return hook
+
+
 def run_control_center(configs_root: Path | None = None) -> int:
     """Launch the Hapticore Control Center and block until closed."""
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName("Hapticore Control Center")
     window = ControlCenterWindow(configs_root=configs_root)
     window.show()
-    return app.exec()
+    previous_hook = sys.excepthook
+    sys.excepthook = make_excepthook(window)
+    try:
+        return app.exec()
+    finally:
+        sys.excepthook = previous_hook

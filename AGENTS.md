@@ -69,6 +69,7 @@ The environment is already set up: locally by the human, in Copilot's cloud by .
 - Wait on events or conditions, not fixed sleeps. macOS CI runners coalesce timers, so `time.sleep()` can overshoot by an order of magnitude.
 - For headless Qt, assert `not widget.isHidden()`, not `widget.isVisible()`.
 - Display tests are marked `display` and are skipped on macOS CI. Locally on macOS, the autouse fixture in `tests/display/conftest.py` pumps the event loop.
+- A test must fail when the behavior it names is broken; if removing the guard wouldn't fail it, first set up the state the guard protects.
 
 ## C++ haptic server (`cpp/haptic_server/`)
 

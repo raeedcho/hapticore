@@ -35,11 +35,15 @@ IntervalTimer g_sync_timer;
 IntervalTimer g_camera_timer;
 IntervalTimer g_reward_timer;
 
+// Sync pulse state. g_sync_level is the level the ISR last drove. It is written
+// by the ISR and by start_sync() after the timer has ended, so a restart always
+// begins with a rising edge.
+volatile bool g_sync_level = false;
+
 // Sync pulse ISR: toggles the sync pin every half-period for a 1 Hz square wave.
 void sync_isr() {
-    static volatile bool level = false;
-    level = !level;
-    digitalWriteFast(pins::SYNC_PULSE, level ? HIGH : LOW);
+    g_sync_level = !g_sync_level;
+    digitalWriteFast(pins::SYNC_PULSE, g_sync_level ? HIGH : LOW);
 }
 
 // Camera trigger state. g_camera_period_us is written by loop() and read by the
@@ -90,14 +94,17 @@ void reward_isr() {
 
 // ---- Output handlers --------------------------------------------------------
 
-void start_sync() {
-    digitalWriteFast(pins::SYNC_PULSE, LOW);
-    g_sync_timer.begin(sync_isr, timing::SYNC_PULSE_PERIOD_US);
-}
-
 void stop_sync() {
     g_sync_timer.end();
     digitalWriteFast(pins::SYNC_PULSE, LOW);
+}
+
+// Restart from a clean phase: the first toggle after every S1 is a rising edge
+// one half-period later, even if the previous run stopped with the pin high.
+void start_sync() {
+    stop_sync();
+    g_sync_level = false;
+    g_sync_timer.begin(sync_isr, timing::SYNC_PULSE_PERIOD_US);
 }
 
 // Only stores the period. While the trigger runs, the camera timer's interval

@@ -42,6 +42,14 @@ class Edge:
 
 
 @dataclass(frozen=True)
+class Pulse:
+    """One high pulse of an SMA input: a rise paired with the next fall."""
+
+    rise_s: float
+    width_s: float | None  # None: no fall before the next rise or the end of the capture
+
+
+@dataclass(frozen=True)
 class Code:
     """One parallel-port event code, latched on the strobe."""
 
@@ -64,6 +72,29 @@ def sma_edges(events: Sequence[Any], sma: int) -> list[Edge]:
         for e in events
         if e.reason & mask
     ]
+
+
+def sma_pulses(events: Sequence[Any], sma: int) -> list[Pulse]:
+    """Return the pulses on SMA input ``sma`` (1-4), in the order they arrived.
+
+    Each rise is paired with the next fall. A fall before any rise is state from
+    before the capture and is ignored. A rise with no fall before the next rise,
+    or before the end of the capture, is a pulse with ``width_s=None``: a pin
+    stuck high, or a fall that was never captured.
+    """
+    pulses: list[Pulse] = []
+    rise: float | None = None
+    for edge in sma_edges(events, sma):
+        if edge.level:
+            if rise is not None:
+                pulses.append(Pulse(rise_s=rise, width_s=None))
+            rise = edge.t_s
+        elif rise is not None:
+            pulses.append(Pulse(rise_s=rise, width_s=edge.t_s - rise))
+            rise = None
+    if rise is not None:
+        pulses.append(Pulse(rise_s=rise, width_s=None))
+    return pulses
 
 
 def parallel_codes(events: Sequence[Any]) -> list[Code]:

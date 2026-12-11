@@ -57,6 +57,12 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         help="Seconds to keep the field active for evaluation (default: 10)",
     )
     parser.addoption(
+        "--soak-minutes",
+        default=2.0,
+        type=float,
+        help="Minutes the Teensy soak test runs (default: 2; 15 for the full 5A.6 check)",
+    )
+    parser.addoption(
         "--teensy-port",
         default=TeensyConfig().port,
         help="Serial port of the Teensy sync hub (default: %(default)s)",
@@ -215,10 +221,10 @@ def bench(teensy: TeensySerialClient, ripple: DiginRecorder) -> None:
     the module errors at once with the likely cause, instead of each failing in
     its own confusing way.
 
-    The run is 2.5 s because ``start_sync()`` keeps the previous toggle level, so
-    after some stops the first toggle makes no edge. The edges are read before
-    ``S0`` is sent, because stopping drives a high pin low, which can add an
-    edge that is not a half period after the last toggle.
+    The run is 2.5 s so that it covers several edges. ``start_sync()`` restarts
+    from a clean phase, so the first toggle after ``S1`` is a rising edge. The
+    edges are read before ``S0`` is sent, because stopping drives a high pin low,
+    which can add an edge that is not a half period after the last toggle.
     """
     ripple.clear()
     teensy.write(protocol.format_start_sync())

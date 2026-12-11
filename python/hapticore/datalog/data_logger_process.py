@@ -20,6 +20,7 @@ import numpy as np
 import zmq
 
 from hapticore.core.config import ZMQConfig
+from hapticore.core.log_setup import setup_child_logging
 from hapticore.core.messages import TOPIC_EVENT, TOPIC_SESSION, TOPIC_STATE
 from hapticore.core.process_watchdog import start_parent_watchdog
 
@@ -88,8 +89,10 @@ class DataLoggerProcess(multiprocessing.Process):
         zmq_config: ZMQConfig,
         *,
         ready_event: multiprocessing.Event | None = None,  # type: ignore[type-arg]
+        log_dir: Path | None = None,
     ) -> None:
         super().__init__(name="DataLoggerProcess", daemon=True)
+        self._log_dir = log_dir
         self._session_dir = session_dir
         self._session_id = session_id
         self._zmq_config = zmq_config
@@ -103,6 +106,7 @@ class DataLoggerProcess(multiprocessing.Process):
     def run(self) -> None:
         """Entry point in child process."""
         start_parent_watchdog(self._shutdown)
+        setup_child_logging("data_logger", self._log_dir)
         signal.signal(signal.SIGINT, signal.SIG_IGN)
 
         behavior_dir = self._session_dir / "behavior"

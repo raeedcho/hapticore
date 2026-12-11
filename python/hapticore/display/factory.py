@@ -14,6 +14,7 @@ import multiprocessing.queues
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from hapticore.core.config import DisplayConfig, ZMQConfig
@@ -43,6 +44,7 @@ def make_display_interface(
     *,
     publisher: EventPublisher,
     mouse_queue: multiprocessing.queues.Queue[tuple[float, float]] | None = None,
+    log_dir: Path | None = None,
 ) -> Iterator[DisplayInterface]:
     """Construct a DisplayInterface from a resolved DisplayConfig.
 
@@ -60,6 +62,7 @@ def make_display_interface(
             callers don't accidentally forget it when switching backends.
         mouse_queue: Optional queue passed through to ``DisplayProcess``
             for mouse-driven haptic mode. Unused by ``MockDisplay``.
+        log_dir: Directory for ``display.log``; ``None`` logs to stderr only.
 
     Raises:
         ValueError: If ``cfg.backend`` is not one of the supported values.
@@ -75,6 +78,7 @@ def make_display_interface(
 
         proc: DisplayProcess = DisplayProcess(
             cfg, zmq_cfg, headless=False, mouse_queue=mouse_queue,
+            log_dir=log_dir,
         )
         proc_started = False
         try:

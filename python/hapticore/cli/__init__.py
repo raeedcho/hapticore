@@ -7,6 +7,8 @@ import importlib
 import subprocess
 import sys
 
+from hapticore.core.log_setup import setup_console_logging
+
 
 def _run(args: argparse.Namespace) -> None:
     """Run a task against the hardware specified in the rig config."""
@@ -204,6 +206,7 @@ def main() -> None:
     gui_parser.set_defaults(func=_gui)
 
     args = parser.parse_args()
+    setup_console_logging()
     if hasattr(args, "func"):
         args.func(args)
     else:

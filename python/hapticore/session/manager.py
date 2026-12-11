@@ -34,6 +34,7 @@ from hapticore.core.interfaces import (
     HapticInterface,
     SyncInterface,
 )
+from hapticore.core.log_setup import attach_file_handler, detach_handler
 from hapticore.core.messages import TOPIC_SESSION, SessionControl, serialize
 from hapticore.core.messaging import EventPublisher
 from hapticore.dashboard import _spawn_ctx
@@ -199,6 +200,7 @@ class SessionManager:
 
         self._session_id: str | None = None
         self._session_dir: Path | None = None
+        self._log_stack: contextlib.ExitStack | None = None
         self._start_utc: datetime.datetime | None = None
 
         self._segments: list[dict[str, Any]] = []
@@ -249,19 +251,27 @@ class SessionManager:
         self._session_id = self._build_session_id()
         self._session_dir = self._create_session_dirs()
 
-        # ZMQ infrastructure
-        self._zmq_config = self._build_zmq_config()
-        self._ctx = zmq.Context()
-        self._publisher = EventPublisher(
-            self._ctx, self._zmq_config.event_pub_address,
-        )
-
-        # Mouse queue for dhd.mouse_input
-        self._mouse_queue = self._create_mouse_queue()
+        # Per-session main.log, attached before any child process starts.
+        # Held in its own ExitStack so it is released after everything else,
+        # including the teardown and start-failure paths below.
+        self._log_stack = contextlib.ExitStack()
+        log_handler = attach_file_handler(self._session_dir / "logs", "main")
+        if log_handler is not None:
+            self._log_stack.callback(detach_handler, log_handler)
 
         # Hardware factories via ExitStack (exits in reverse on stop)
         self._exit_stack = contextlib.ExitStack()
         try:
+            # ZMQ infrastructure
+            self._zmq_config = self._build_zmq_config()
+            self._ctx = zmq.Context()
+            self._publisher = EventPublisher(
+                self._ctx, self._zmq_config.event_pub_address,
+            )
+
+            # Mouse queue for dhd.mouse_input
+            self._mouse_queue = self._create_mouse_queue()
+
             self._haptic = self._exit_stack.enter_context(
                 make_haptic_interface(
                     self._config.haptic, self._zmq_config,
@@ -272,6 +282,7 @@ class SessionManager:
                 make_display_interface(
                     self._config.display, self._zmq_config,
                     publisher=self._publisher, mouse_queue=self._mouse_queue,
+                    log_dir=self._session_dir / "logs",
                 )
             )
 
@@ -306,6 +317,7 @@ class SessionManager:
                 make_sync_interface(
                     self._config.sync, self._zmq_config,
                     publisher=self._publisher,
+                    log_dir=self._session_dir / "logs",
                 )
             )
 
@@ -317,6 +329,7 @@ class SessionManager:
                 self._start_ripple_process()
 
         except Exception:
+            logger.exception("Session start failed")
             try:
                 if self._exit_stack is not None:
                     self._exit_stack.close()
@@ -326,9 +339,12 @@ class SessionManager:
                 self._display = None
                 self._sync = None
                 self._audio = None
-                self._stop_workspace_mirror()
-                self._stop_status_dashboard()
-                self._cleanup_zmq()
+                try:
+                    self._stop_workspace_mirror()
+                    self._stop_status_dashboard()
+                    self._cleanup_zmq()
+                finally:
+                    self._close_log_stack()
             raise
 
         self._start_utc = datetime.datetime.now(datetime.UTC)
@@ -367,7 +383,16 @@ class SessionManager:
             self._display = None
             self._sync = None
             self._audio = None
-            self._cleanup_zmq()
+            try:
+                self._cleanup_zmq()
+            finally:
+                self._close_log_stack()
+
+    def _close_log_stack(self) -> None:
+        """Detach and close this session's main.log handler."""
+        if self._log_stack is not None:
+            self._log_stack.close()
+            self._log_stack = None
 
     def __enter__(self) -> SessionManager:
         self.start()
@@ -708,6 +733,12 @@ class SessionManager:
             self._ctx = None
         self._zmq_config = None
 
+    def _log_dir(self) -> Path | None:
+        """Return ``{session_dir}/logs``, or None before the session dir exists."""
+        if self._session_dir is None:
+            return None
+        return self._session_dir / "logs"
+
     def _create_session_dirs(self) -> Path:
         """Create the session directory. Returns the session_dir.
 
@@ -763,6 +794,7 @@ class SessionManager:
             self._zmq_config,
             xipppy_module=self._xipppy_module,
             ready_event=ready_event,
+            log_dir=self._log_dir(),
         )
         self._ripple_proc = proc
         self._ripple_proc_started = False
@@ -837,6 +869,7 @@ class SessionManager:
             session_id=file_prefix,
             zmq_config=self._zmq_config,
             ready_event=ready_event,
+            log_dir=self._log_dir(),
         )
         self._data_logger_proc = proc
         self._data_logger_started = False
@@ -898,6 +931,7 @@ class SessionManager:
             display_config=self._config.display,
             zmq_config=self._zmq_config,
             ready_event=ready_event,
+            log_dir=self._log_dir(),
         )
         self._workspace_mirror_proc = proc
         self._workspace_mirror_started = False
@@ -967,6 +1001,7 @@ class SessionManager:
             num_blocks=self._config.task.num_blocks,
             num_conditions=len(self._config.task.conditions),
             ready_event=ready_event,
+            log_dir=self._log_dir(),
         )
         self._status_dashboard_proc = proc
         self._status_dashboard_started = False

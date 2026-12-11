@@ -220,6 +220,7 @@ Offline alignment extracts sync edges from each system (emitted by the Teensy sy
 ```
 {recording.save_dir}/sub-{subject}/ses-{YYYYMMDD}_{NNN}/
 ├── session_receipt.json      # timing, config snapshot, segment list, trial summary; parameter changes are in each segment's *_params.tsv
+├── logs/                     # one file per process: main.log, display.log, sync.log, ripple.log, data_logger.log, status_dashboard.log, workspace_mirror.log
 └── {segment}/                # seg-001, seg-002, … or a custom label
     ├── segment_receipt.json  # config snapshot, trial summary, and recording settings for this segment
     ├── behavior/
@@ -235,7 +236,9 @@ Offline alignment extracts sync edges from each system (emitted by the Teensy sy
     └── sync/                 # extracted sync edges, *_sync_edges.tsv (planned)
 ```
 
-**After a crash.** In every case, a segment keeps each TSV row written before the crash (rows are line-buffered), and `haptic.bin` minus at most its last buffer. If the main process died, its child processes notice within about a second and shut down through their normal paths, so the logger's files are closed and its sidecar is written; neither `segment_receipt.json` nor `session_receipt.json` is written. If the logger died, there is no sidecar, and `segment_receipt.json` records `data_logger_complete: false`.
+`save_dir` must be a local disk: the main process writes `logs/main.log` synchronously on the Control Center's tick thread. Files record `hapticore.*` loggers at DEBUG and all other loggers at WARNING; the console shows INFO and above. Each line carries the UTC time, the process's `time.monotonic()` value, level, process name, logger name, and message. Each file has a single writer (the per-segment `DataLoggerProcess` instances run one after another and append to `data_logger.log`). Logs are not rotated. Output that bypasses Python logging (PsychoPy, Qt, OpenGL drivers, xipppy, the C++ server) is not captured.
+
+**After a crash.** In every case, each process's log keeps every line written before the crash, a segment keeps each TSV row written before the crash (rows are line-buffered), and `haptic.bin` minus at most its last buffer. If the main process died, its child processes notice within about a second and shut down through their normal paths, so the logger's files are closed and its sidecar is written; neither `segment_receipt.json` nor `session_receipt.json` is written. If the logger died, there is no sidecar, and `segment_receipt.json` records `data_logger_complete: false`.
 
 ## Message schemas
 

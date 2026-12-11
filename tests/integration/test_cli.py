@@ -122,3 +122,41 @@ class TestCLIRun:
         assert "--rig" in err
         assert "load_config" in err  # points to the Python-side escape hatch
 
+
+
+class TestSessionLogs:
+    def test_ci_session_writes_main_and_data_logger_logs(self, tmp_path: Path) -> None:
+        """A recorded ci.yaml session leaves logs/main.log and logs/data_logger.log."""
+        import logging
+
+        from hapticore.core.config import load_session_config
+        from hapticore.session import SessionManager
+
+        configs = Path(__file__).parents[2] / "configs"
+        config = load_session_config(
+            rig=configs / "rig" / "ci.yaml",
+            subject=configs / "subject" / "example_subject.yaml",
+            experiment=configs / "experiments" / "center_out.yaml",
+            overrides={"recording": {"save_dir": str(tmp_path), "data_logging_enabled": True}},
+        )
+        root = logging.getLogger()
+        before = list(root.handlers)
+        level, hap_level = root.level, logging.getLogger("hapticore").level
+        from hapticore.core.log_setup import setup_console_logging
+
+        setup_console_logging()
+        try:
+            with SessionManager(config) as session:
+                session.start_recording(segment_label="seg-001")
+                session.stop_recording()
+            logs = session.session_dir / "logs"  # type: ignore[operator]
+            main = (logs / "main.log").read_text()
+            assert "Recording started" in main
+            assert (logs / "data_logger.log").read_text().strip()
+        finally:
+            for h in list(root.handlers):
+                if h not in before:
+                    root.removeHandler(h)
+                    h.close()
+            root.setLevel(level)
+            logging.getLogger("hapticore").setLevel(hap_level)

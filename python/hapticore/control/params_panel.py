@@ -14,7 +14,7 @@ import logging
 from typing import Any
 
 import yaml
-from PyQt6.QtCore import QTimer
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
@@ -47,6 +47,7 @@ _STAGED_TOOLTIP = (
     "Until you apply it, the pending value takes effect at the next trial."
 )
 _PLACEHOLDER = "Start a session to enable parameters."
+_CURRENT_MAX_CHARS = 18  # the Current column's cap, in average character widths
 _UNSET: Any = object()  # a row's editor has not been set from a target yet
 
 
@@ -66,19 +67,19 @@ def compact_value(value: Any) -> str:
     n = format_value
     kind = value.get("type")
     if kind == "uniform":
-        return f"uniform {n(value['low'])}–{n(value['high'])}"
+        return f"{n(value['low'])}–{n(value['high'])}"
     if kind == "truncated_normal":
         return (
-            f"normal {n(value['mean'])} ± {n(value['std'])}, "
+            f"{n(value['mean'])} ± {n(value['std'])}, "
             f"{n(value['low'])}–{n(value['high'])}"
         )
     if kind == "truncated_exponential":
         return (
-            f"exponential scale {n(value['scale'])}, "
+            f"scale {n(value['scale'])}, "
             f"{n(value['low'])}–{n(value['high'])}"
         )
     if kind == "choice":
-        text = "choice " + ", ".join(n(v) for v in value["values"])
+        text = "{" + ", ".join(n(v) for v in value["values"]) + "}"
         return text + (" weighted" if value.get("weights") else "")
     return format_value(value)
 
@@ -266,12 +267,18 @@ class ParamsPanel(QWidget):
         trial_started = controller.task.trial_number >= 0
         for name, row in self._rows.items():
             value = configured[name]
-            row.current.setText(compact_value(value))
+            self._show_current(row, compact_value(value))
             row.current.setToolTip(format_value(value))
             if row.trial is not None:
-                row.trial.setText(
-                    format_value(controller.task.params[name]) if trial_started else "–"
-                )
+                if trial_started:
+                    drawn = controller.task.params[name]
+                    row.trial.setText(
+                        format(drawn, ".3g") if isinstance(drawn, float) else format_value(drawn)
+                    )
+                    row.trial.setToolTip(format_value(drawn))
+                else:
+                    row.trial.setText("–")
+                    row.trial.setToolTip("")
             target = pending.get(name, value)
             if (
                 row.editor is not None
@@ -280,6 +287,16 @@ class ParamsPanel(QWidget):
             ):
                 self._show_target(row, target)
             self._show_status(row, pending)
+
+    @staticmethod
+    def _show_current(row: _Row, text: str) -> None:
+        """Set the Current label, elided to the column's width cap."""
+        metrics = row.current.fontMetrics()
+        width = metrics.averageCharWidth() * _CURRENT_MAX_CHARS
+        row.current.setMaximumWidth(width)
+        row.current.setText(
+            metrics.elidedText(text, Qt.TextElideMode.ElideRight, width)
+        )
 
     def _show_status(self, row: _Row, pending: dict[str, Any]) -> None:
         if row.error:

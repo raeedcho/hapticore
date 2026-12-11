@@ -246,7 +246,37 @@ class TestFieldsLine:
         assert trial.text() == "–"
         assert controller.start_first_trial()
         panel._refresh()
-        assert trial.text() == repr(controller.task.params["hold_time"])
+        drawn = controller.task.params["hold_time"]
+        assert trial.text() == format(drawn, ".3g")
+        assert trial.toolTip() == repr(drawn)
+
+    def test_trial_value_rounded_to_3_significant_figures(
+        self, panel: ParamsPanel, controller: TaskController,
+    ) -> None:
+        assert controller.start_first_trial()
+        controller.task.params["hold_time"] = 0.48173629481726
+        panel._refresh()
+        trial = panel._rows["hold_time"].trial
+        assert trial is not None
+        assert trial.text() == "0.482"
+        assert trial.toolTip() == "0.48173629481726"
+
+    def test_long_current_text_is_elided_with_full_tooltip(
+        self, qapp: QApplication,
+    ) -> None:
+        spec = {"type": "choice", "values": [0.11 * i for i in range(1, 13)]}
+        ctrl = _make_controller({"hold_time": spec})
+        p = ParamsPanel()
+        try:
+            p.set_controller(ctrl)
+            current = p._rows["hold_time"].current
+            assert current.text().endswith("…")
+            assert current.text() != compact_value(spec)
+            assert current.toolTip() == format_value(spec)
+            assert "{type: choice" in current.toolTip()
+        finally:
+            p.set_controller(None)
+            ctrl.teardown()
 
     def test_unbound_shows_placeholder_and_no_rows(
         self, qapp: QApplication, controller: TaskController,
@@ -269,19 +299,19 @@ class TestFormatting:
     @pytest.mark.parametrize(
         ("value", "text"),
         [
-            ({"type": "uniform", "low": 0.3, "high": 0.7}, "uniform 0.3–0.7"),
+            ({"type": "uniform", "low": 0.3, "high": 0.7}, "0.3–0.7"),
             (
                 {"type": "truncated_normal", "mean": 1.0, "std": 0.2, "low": 0.6, "high": 1.4},
-                "normal 1.0 ± 0.2, 0.6–1.4",
+                "1.0 ± 0.2, 0.6–1.4",
             ),
             (
                 {"type": "truncated_exponential", "scale": 0.4, "low": 0.5, "high": 2.0},
-                "exponential scale 0.4, 0.5–2.0",
+                "scale 0.4, 0.5–2.0",
             ),
-            ({"type": "choice", "values": [2, 4, 8]}, "choice 2, 4, 8"),
+            ({"type": "choice", "values": [2, 4, 8]}, "{2, 4, 8}"),
             (
                 {"type": "choice", "values": [2, 4], "weights": [1.0, 3.0]},
-                "choice 2, 4 weighted",
+                "{2, 4} weighted",
             ),
             (0.015, "0.015"),
         ],
@@ -303,7 +333,7 @@ class TestFormatting:
         self, panel: ParamsPanel,
     ) -> None:
         row = panel._rows["hold_time"]
-        assert row.current.text() == "uniform 0.3–0.7"
+        assert row.current.text() == "0.3–0.7"
         assert row.current.toolTip() == "{type: uniform, low: 0.3, high: 0.7}"
         assert _dist_editor(panel, "hold_time").value() == _UNIFORM
 
@@ -399,7 +429,7 @@ class TestApply:
         assert controller.pending_params == {
             "hold_time": {"type": "uniform", "low": 0.2, "high": 0.4},
         }
-        assert _status(panel, "hold_time") == "pending: uniform 0.2–0.4"
+        assert _status(panel, "hold_time") == "pending: 0.2–0.4"
 
     def test_apply_submits_only_changed_rows_in_one_batch(
         self, panel: ParamsPanel, controller: TaskController,

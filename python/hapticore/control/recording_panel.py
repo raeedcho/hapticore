@@ -134,6 +134,7 @@ class RecordingPanel(QWidget):
                 segment_label=label, active_params=active_params,
             )
         except (RuntimeError, ValueError, NotImplementedError) as exc:
+            logger.error("Failed to start recording: %s", exc)
             self._set_status(f"Error: {exc}", is_error=True)
             return
         self._start_btn.setEnabled(False)

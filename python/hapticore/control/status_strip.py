@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QSize, Qt, QTimer
-from PyQt6.QtGui import QResizeEvent
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QWidget
+from PyQt6.QtCore import QEvent, QSize, Qt, QTimer
+from PyQt6.QtGui import QFont, QResizeEvent
+from PyQt6.QtWidgets import QApplication, QHBoxLayout, QLabel, QSizePolicy, QWidget
 
 from hapticore.session import SessionManager
 from hapticore.tasks.controller import TaskController
@@ -15,6 +15,8 @@ _WARNING_STYLE = (
     "background-color: #FFA500; color: black; padding: 2px 6px; font-weight: bold;"
 )
 _WARNING_TEXT = "Trials running without recording"
+_WARNING_SUFFIX = " · trials running without recording"
+_FONT_SCALE = 1.3  # strip font size relative to the application font
 _NO_SESSION = "No session"
 _NO_TRIALS = "No trials yet"
 
@@ -47,6 +49,12 @@ class ElidedLabel(QLabel):
         super().resizeEvent(a0)
         self._apply()
 
+    def changeEvent(self, a0: QEvent | None) -> None:  # noqa: N802
+        super().changeEvent(a0)
+        if a0 is not None and a0.type() == QEvent.Type.FontChange:
+            self._apply()
+            self.updateGeometry()
+
     def _apply(self) -> None:
         elided = self.fontMetrics().elidedText(
             self._full_text, Qt.TextElideMode.ElideRight, max(self.width(), 1),
@@ -68,9 +76,19 @@ class StatusStrip(QWidget):
         self._recording_text = ""
         self._recording_error = False
 
+        font = QFont(QApplication.font())
+        if font.pointSizeF() > 0:
+            font.setPointSizeF(font.pointSizeF() * _FONT_SCALE)
+        else:
+            font.setPixelSize(round(font.pixelSize() * _FONT_SCALE))
+        self.setFont(font)
+
         layout = QHBoxLayout(self)
         layout.setContentsMargins(6, 2, 6, 2)
         self._session_label = ElidedLabel()
+        bold = QFont()
+        bold.setBold(True)
+        self._session_label.setFont(bold)
         self._id_label = ElidedLabel()
         self._trial_label = ElidedLabel()
         self._recording_label = ElidedLabel()
@@ -134,6 +152,16 @@ class StatusStrip(QWidget):
     def _poll(self) -> None:
         self._render_trial()
 
+    def _set_style(self, label: ElidedLabel, sheet: str) -> None:
+        if label.styleSheet() == sheet:
+            return
+        label.setStyleSheet(sheet)
+        # Qt drops the font inherited from the strip when a label's style sheet
+        # is replaced, so hand the strip's font to the label explicitly.
+        font = QFont(self.font())
+        font.setBold(label is self._session_label)
+        label.setFont(font)
+
     def _render_trial(self) -> None:
         if self._session is None or self._controller is None:
             self._trial_label.setText("")
@@ -153,13 +181,13 @@ class StatusStrip(QWidget):
         # session status was an error (e.g. a failed start), which must not vanish.
         if bound:
             self._session_label.setText(self._session_text)
-            self._session_label.setStyleSheet(_ERROR_STYLE if self._session_error else "")
+            self._set_style(self._session_label, _ERROR_STYLE if self._session_error else "")
         elif self._session_error:
             self._session_label.setText(self._session_text)
-            self._session_label.setStyleSheet(_ERROR_STYLE)
+            self._set_style(self._session_label, _ERROR_STYLE)
         else:
             self._session_label.setText(_NO_SESSION)
-            self._session_label.setStyleSheet("")
+            self._set_style(self._session_label, "")
         self._id_label.setText(
             (self._session.session_id or "") if self._session is not None else ""
         )
@@ -170,10 +198,15 @@ class StatusStrip(QWidget):
             self._recording_label.setText("")
             return
         if self._warning_active():
-            self._recording_label.setText(_WARNING_TEXT)
-            self._recording_label.setStyleSheet(_WARNING_STYLE)
+            # Keep a failed Start Recording visible while the warning is up.
+            if self._recording_error:
+                self._recording_label.setText(self._recording_text + _WARNING_SUFFIX)
+            else:
+                self._recording_label.setText(_WARNING_TEXT)
+            self._set_style(self._recording_label, _WARNING_STYLE)
         else:
             self._recording_label.setText(self._recording_text)
-            self._recording_label.setStyleSheet(
+            self._set_style(
+                self._recording_label,
                 _ERROR_STYLE if self._recording_error else ""
             )

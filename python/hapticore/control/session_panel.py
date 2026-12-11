@@ -82,10 +82,9 @@ class SessionPanel(QWidget):
         # Import the task class
         task_class_path = config.task.task_class
         if "." not in task_class_path:
-            self._set_status(
-                f"Error: task_class must be a dotted path, got {task_class_path!r}",
-                is_error=True,
-            )
+            message = f"Error: task_class must be a dotted path, got {task_class_path!r}"
+            logger.error(message)
+            self._set_status(message, is_error=True)
             return
 
         try:
@@ -94,6 +93,7 @@ class SessionPanel(QWidget):
             task_cls = getattr(module, class_name)
             task: BaseTask = task_cls()
         except Exception as exc:  # noqa: BLE001
+            logger.exception("Error importing or constructing task %s", task_class_path)
             self._set_status(f"Error: {exc}", is_error=True)
             return
 

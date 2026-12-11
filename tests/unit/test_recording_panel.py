@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from unittest.mock import MagicMock
 
@@ -130,13 +131,21 @@ class TestRecordingPanel:
         assert statuses[-1] == ("Recording: seg-001", False)
 
     def test_start_recording_error_shows_status(
-        self, qapp: QApplication, mock_session: MagicMock, mock_controller: MagicMock
+        self,
+        qapp: QApplication,
+        mock_session: MagicMock,
+        mock_controller: MagicMock,
+        caplog: pytest.LogCaptureFixture,
     ) -> None:
         panel = RecordingPanel()
         statuses = _capture(panel)
         mock_session.start_recording.side_effect = ValueError("duplicate label")
         panel.set_session(mock_session, mock_controller)
-        panel._on_start_recording()
+        with caplog.at_level(logging.ERROR):
+            panel._on_start_recording()
+        errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+        assert len(errors) == 1
+        assert "duplicate label" in errors[0].getMessage()
         assert statuses[-1][0].startswith("Error")
         assert statuses[-1][1] is True
         assert panel._start_btn.isEnabled()

@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
 pytest.importorskip("PyQt6.QtWidgets", exc_type=ImportError)
 
+from PyQt6.QtGui import QFontMetrics  # noqa: E402
 from PyQt6.QtWidgets import QApplication, QPushButton, QScrollArea, QSplitter  # noqa: E402
 
 from hapticore.control.app import ControlCenterWindow  # noqa: E402
@@ -139,3 +141,67 @@ class TestStatusWiring:
         assert "without recording" in window.status_strip._recording_label.text()
         window.session_panel.trials_stopped.emit()
         assert "without recording" not in window.status_strip._recording_label.text()
+
+
+def _bind_mock_session(window: ControlCenterWindow) -> MagicMock:
+    session = MagicMock()
+    session.is_recording = False
+    session.session_id = "s"
+    session.current_segment_label = "seg-001"
+    controller = MagicMock()
+    controller.trial_manager.current_trial = -1
+    window.status_strip.set_session(session, controller)
+    window.recording_panel.set_session(session, controller)
+    return session
+
+
+class TestRecordingWiring:
+    def test_start_error_stays_visible_with_warning(
+        self, window: ControlCenterWindow,
+    ) -> None:
+        session = _bind_mock_session(window)
+        window.session_panel.trials_started.emit()
+        session.start_recording.side_effect = ValueError("duplicate label")
+        window.recording_panel._on_start_recording()
+        text = window.status_strip._recording_label.full_text()
+        assert "duplicate label" in text
+        assert "trials running without recording" in text
+
+    def test_successful_start_clears_warning(self, window: ControlCenterWindow) -> None:
+        session = _bind_mock_session(window)
+        window.session_panel.trials_started.emit()
+        assert "without recording" in window.status_strip._recording_label.full_text()
+        session.is_recording = True
+        window.recording_panel._on_start_recording()
+        assert "without recording" not in window.status_strip._recording_label.full_text()
+
+
+class TestLeftPaneWidth:
+    def test_default_width_fits_contents(self, window: ControlCenterWindow) -> None:
+        QApplication.processEvents()
+        assert window.left_scroll.width() == window.left_scroll.minimumWidth()
+
+    def test_narrowed_splitter_keeps_contents_visible(
+        self, window: ControlCenterWindow,
+    ) -> None:
+        window.splitter.setSizes([100, 1100])
+        QApplication.processEvents()
+        left = window.left_scroll
+        assert left.widget().minimumSizeHint().width() <= left.viewport().width()
+
+
+class TestStatusStripFont:
+    def test_labels_larger_than_app_font(self, window: ControlCenterWindow) -> None:
+        base = QFontMetrics(QApplication.font()).height()
+        strip = window.status_strip
+        _bind_mock_session(window)
+        labels = (
+            strip._session_label, strip._id_label, strip._trial_label,
+            strip._recording_label,
+        )
+        for label in labels:
+            assert label.fontMetrics().height() > base
+        window.session_panel.trials_started.emit()  # warning style
+        window.session_panel.status_changed.emit("Error: x", True)  # error style
+        for label in labels:
+            assert label.fontMetrics().height() > base

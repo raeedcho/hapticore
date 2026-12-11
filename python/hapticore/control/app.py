@@ -26,6 +26,8 @@ from hapticore.control.session_panel import SessionPanel
 from hapticore.control.status_strip import ElidedLabel, StatusStrip
 from hapticore.core.config import ExperimentConfig
 
+_DEFAULT_WIDTH = 1200
+
 
 class ControlCenterWindow(QMainWindow):
     """Main window for the Hapticore Control Center."""
@@ -114,8 +116,17 @@ class ControlCenterWindow(QMainWindow):
 
         self.splitter.setStretchFactor(0, 0)
         self.splitter.setStretchFactor(1, 1)
-        self.splitter.setSizes([480, 720])
-        self.resize(1200, 900)
+
+        # Size the left pane to its contents: the container's minimum width plus
+        # the vertical scrollbar (showing or not) and the frame.
+        left_width = (
+            container.minimumSizeHint().width()
+            + self.left_scroll.verticalScrollBar().sizeHint().width()
+            + 2 * self.left_scroll.frameWidth()
+        )
+        self.left_scroll.setMinimumWidth(left_width)
+        self.splitter.setSizes([left_width, _DEFAULT_WIDTH - left_width])
+        self.resize(_DEFAULT_WIDTH, 900)
 
         # Wire config panel signals
         self.config_panel.start_session_btn.clicked.connect(self._on_start_session)

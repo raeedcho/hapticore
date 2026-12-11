@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 
@@ -105,7 +106,10 @@ class TestSessionPanel:
             panel._on_stop_session()
 
     def test_start_session_failure_shows_error(
-        self, qapp: QApplication, minimal_config: ExperimentConfig
+        self,
+        qapp: QApplication,
+        minimal_config: ExperimentConfig,
+        caplog: pytest.LogCaptureFixture,
     ) -> None:
         bad_config = minimal_config.model_copy(
             update={
@@ -116,8 +120,33 @@ class TestSessionPanel:
         )
         panel = SessionPanel()
         statuses = _capture(panel)
-        panel.start_session(bad_config)
+        with caplog.at_level(logging.ERROR):
+            panel.start_session(bad_config)
+        errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+        assert len(errors) == 1
+        assert errors[0].exc_info is not None
         assert statuses[-1][0].startswith("Error")
+        assert statuses[-1][1] is True
+        assert panel.session is None
+
+    def test_start_session_undotted_task_class_logs_error(
+        self,
+        qapp: QApplication,
+        minimal_config: ExperimentConfig,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        bad_config = minimal_config.model_copy(
+            update={
+                "task": minimal_config.task.model_copy(update={"task_class": "NoDot"})
+            }
+        )
+        panel = SessionPanel()
+        statuses = _capture(panel)
+        with caplog.at_level(logging.ERROR):
+            panel.start_session(bad_config)
+        errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+        assert len(errors) == 1
+        assert "dotted path" in errors[0].getMessage()
         assert statuses[-1][1] is True
         assert panel.session is None
 

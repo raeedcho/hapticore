@@ -27,6 +27,7 @@ from pydantic import (
     StrictFloat,
     StrictInt,
     TypeAdapter,
+    ValidationError,
     model_validator,
 )
 
@@ -194,3 +195,15 @@ def parse_distribution(raw: Mapping[str, Any]) -> Distribution:
     constraint of its type.
     """
     return _DISTRIBUTION_ADAPTER.validate_python(raw)
+
+
+def format_distribution_error(exc: ValidationError) -> str:
+    """One-line summary of a distribution validation failure.
+
+    Each error becomes ``<location>: <message>`` (``spec`` when it has no
+    location), joined by ``"; "``. Carries no input echo and no docs URL.
+    """
+    return "; ".join(
+        f"{'.'.join(str(p) for p in err['loc']) or 'spec'}: {err['msg']}"
+        for err in exc.errors(include_url=False)
+    )

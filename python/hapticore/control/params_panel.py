@@ -1,9 +1,10 @@
 """Parameters panel for the Hapticore Control Center (ADR-021).
 
-Lists every task parameter. Editable ones get a text field; edits are staged
-per row and submitted together by Apply through
-``TaskController.request_param_updates()``, which validates the whole batch.
-Accepted changes take effect at the next trial start.
+Lists every task parameter. Editable ones get an editor (a text box, or a
+``DistributionEditor`` for randomizable ones); edits are staged per row and
+submitted together by Apply through ``TaskController.request_param_updates()``,
+which validates the whole batch. Accepted changes stay in their editors,
+marked pending, and take effect at the next trial start.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from hapticore.control.distribution_editor import DistributionEditor, parse_scalar
 from hapticore.tasks.base import ParamSpec
 from hapticore.tasks.controller import ParamUpdateError, TaskController
 
@@ -34,7 +36,14 @@ logger = logging.getLogger(__name__)
 _REFRESH_INTERVAL_MS = 250  # a few hertz
 _ERROR_STYLE = "color: #c00;"
 _PENDING_STYLE = "color: #b36b00;"
+_STAGED_EDITOR_STYLE = "QLineEdit, QComboBox { border: 2px solid #1a6fd1; }"
+_PENDING_EDITOR_STYLE = "QLineEdit, QComboBox { background-color: #ffe2a8; }"
+_ERROR_EDITOR_STYLE = "QLineEdit, QComboBox { border: 2px solid #c00; }"
+_PENDING_TOOLTIP = (
+    "Takes effect at the next trial. To cancel, enter the current value and apply."
+)
 _PLACEHOLDER = "Start a session to enable parameters."
+_UNSET: Any = object()  # a row's editor has not been set from a target yet
 
 
 def format_value(value: Any) -> str:
@@ -46,41 +55,52 @@ def format_value(value: Any) -> str:
     return repr(value) if isinstance(value, float) else str(value)
 
 
-def parse_value(spec: ParamSpec, text: str) -> Any:
-    """Parse editor text into a scalar or, if randomizable, a distribution mapping.
+def compact_value(value: Any) -> str:
+    """Short text for a scalar or distribution, numbers at full precision."""
+    if not isinstance(value, dict):
+        return format_value(value)
+    n = format_value
+    kind = value.get("type")
+    if kind == "uniform":
+        return f"uniform {n(value['low'])}–{n(value['high'])}"
+    if kind == "truncated_normal":
+        return (
+            f"normal {n(value['mean'])} ± {n(value['std'])}, "
+            f"{n(value['low'])}–{n(value['high'])}"
+        )
+    if kind == "truncated_exponential":
+        return (
+            f"exponential scale {n(value['scale'])}, "
+            f"{n(value['low'])}–{n(value['high'])}"
+        )
+    if kind == "choice":
+        text = "choice " + ", ".join(n(v) for v in value["values"])
+        return text + (" weighted" if value.get("weights") else "")
+    return format_value(value)
+
+
+def parse_value(spec: ParamSpec, text: str) -> int | float:
+    """Parse a plain editor's text into the parameter's scalar type.
 
     Raises ``ValueError`` with a user-facing message. Never rounds or clamps;
     range and finiteness checks belong to the controller.
     """
-    text = text.strip()
-    if spec.randomizable and text.startswith("{"):
-        try:
-            value = yaml.safe_load(text)
-        except yaml.YAMLError as exc:
-            raise ValueError(f"invalid distribution: {exc}") from exc
-        if not isinstance(value, dict):
-            raise ValueError("a distribution must be a mapping like {type: uniform, ...}")
-        return value
-    parse = int if spec.type is int else float
-    try:
-        return parse(text)
-    except ValueError:
-        kind = "an integer" if spec.type is int else "a number"
-        suffix = " or a {type: ...} distribution" if spec.randomizable else ""
-        raise ValueError(f"expected {kind}{suffix}, got {text!r}") from None
+    return parse_scalar(spec.type, text)
 
 
 @dataclasses.dataclass
 class _Row:
     name: str
     spec: ParamSpec
-    configured: QLabel
+    current: QLabel
     status: QLabel
     trial: QLabel | None = None
-    editor: QLineEdit | None = None
+    editor: QLineEdit | DistributionEditor | None = None
     restore: QToolButton | None = None
     changed: bool = False  # the user has edited or restored this row
     error: str = ""
+    target: Any = _UNSET  # the value the editor was last set to from the controller
+    shown: tuple[str, str] = ("", "\0")  # (state, status text) last painted
 
 
 class ParamsPanel(QWidget):
@@ -164,38 +184,70 @@ class ParamsPanel(QWidget):
 
     def _build_rows(self, controller: TaskController) -> None:
         for col, title in enumerate(
-            ["Parameter", "Configured", "This trial", "Edit", "", "Status"],
+            ["Parameter", "Current", "This trial", "Edit", "", "Status"],
         ):
             header = QLabel(f"<b>{title}</b>" if title else "")
             self._grid.addWidget(header, 0, col)
-        for i, (name, spec) in enumerate(controller.task.PARAMS.items(), start=1):
+        grid_row = 1
+        for name, spec in controller.task.PARAMS.items():
             label = f"{name} ({spec.unit})" if spec.unit else name
             name_label = QLabel(label)
             if spec.description:
                 name_label.setToolTip(spec.description)
-            row = _Row(name=name, spec=spec, configured=QLabel(), status=QLabel())
+            row = _Row(name=name, spec=spec, current=QLabel(), status=QLabel())
             row.status.setWordWrap(True)
-            self._grid.addWidget(name_label, i, 0)
-            self._grid.addWidget(row.configured, i, 1)
+            self._grid.addWidget(name_label, grid_row, 0)
+            self._grid.addWidget(row.current, grid_row, 1)
+            self._grid.addWidget(row.status, grid_row, 5)
             if spec.randomizable:
                 row.trial = QLabel()
-                self._grid.addWidget(row.trial, i, 2)
+                self._grid.addWidget(row.trial, grid_row, 2)
             if spec.editable:
-                row.editor = QLineEdit()
-                row.editor.textEdited.connect(
-                    lambda _text, r=row: self._on_edited(r),
-                )
                 row.restore = QToolButton()
                 row.restore.setText("↺")
                 row.restore.setToolTip("Stage the value this session started with")
                 row.restore.clicked.connect(lambda _checked=False, r=row: self._restore(r))
-                self._grid.addWidget(row.editor, i, 3)
-                self._grid.addWidget(row.restore, i, 4)
-            self._grid.addWidget(row.status, i, 5)
+                if spec.randomizable:
+                    # Second line: the structured editor, then the restore button.
+                    dist_editor = DistributionEditor(spec)
+                    dist_editor.edited.connect(lambda r=row: self._on_edited(r))
+                    row.editor = dist_editor
+                    self._grid.addWidget(dist_editor, grid_row + 1, 0, 1, 4)
+                    self._grid.addWidget(row.restore, grid_row + 1, 4)
+                else:
+                    line_editor = QLineEdit()
+                    line_editor.textEdited.connect(lambda _text, r=row: self._on_edited(r))
+                    row.editor = line_editor
+                    self._grid.addWidget(line_editor, grid_row, 3)
+                    self._grid.addWidget(row.restore, grid_row, 4)
+            grid_row += 2 if spec.randomizable else 1
             self._rows[name] = row
 
     # ------------------------------------------------------------------
-    # Refresh (text only; never rebuilds rows or touches changed rows)
+    # Editor access
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _write_editor(row: _Row, value: Any) -> None:
+        if isinstance(row.editor, DistributionEditor):
+            row.editor.set_value(value)
+        elif row.editor is not None:
+            row.editor.setText(format_value(value))
+
+    @staticmethod
+    def _read_editor(row: _Row) -> Any:
+        if isinstance(row.editor, DistributionEditor):
+            return row.editor.value()
+        assert row.editor is not None
+        return parse_value(row.spec, row.editor.text())
+
+    def _show_target(self, row: _Row, target: Any) -> None:
+        """Put the controller's value in an unchanged row's editor."""
+        self._write_editor(row, target)
+        row.target = target
+
+    # ------------------------------------------------------------------
+    # Refresh (never rebuilds rows or touches changed rows)
     # ------------------------------------------------------------------
 
     def _refresh(self) -> None:
@@ -206,26 +258,52 @@ class ParamsPanel(QWidget):
         pending = controller.pending_params
         trial_started = controller.task.trial_number >= 0
         for name, row in self._rows.items():
-            text = format_value(configured[name])
-            row.configured.setText(text)
+            value = configured[name]
+            row.current.setText(compact_value(value))
+            row.current.setToolTip(format_value(value))
             if row.trial is not None:
                 row.trial.setText(
                     format_value(controller.task.params[name]) if trial_started else "–"
                 )
-            if row.editor is not None and not row.changed and row.editor.text() != text:
-                row.editor.setText(text)
+            target = pending.get(name, value)
+            if (
+                row.editor is not None
+                and not row.changed
+                and (row.target is _UNSET or row.target != target)
+            ):
+                self._show_target(row, target)
             self._show_status(row, pending)
 
     def _show_status(self, row: _Row, pending: dict[str, Any]) -> None:
         if row.error:
-            row.status.setStyleSheet(_ERROR_STYLE)
-            row.status.setText(row.error)
+            state, text = "error", row.error
+        elif row.changed:
+            state, text = "staged", "not applied"
         elif row.name in pending:
-            row.status.setStyleSheet(_PENDING_STYLE)
-            row.status.setText(f"pending: {format_value(pending[row.name])}")
+            state, text = "pending", f"pending: {compact_value(pending[row.name])}"
         else:
-            row.status.setStyleSheet("")
-            row.status.setText("")
+            state, text = "", ""
+        if row.shown == (state, text):
+            return
+        row.shown = (state, text)
+        row.status.setText(text)
+        row.status.setStyleSheet(
+            {"error": _ERROR_STYLE, "pending": _PENDING_STYLE}.get(state, "")
+        )
+        if state == "pending":
+            row.status.setToolTip(
+                f"{_PENDING_TOOLTIP}\n{format_value(pending[row.name])}"
+            )
+        else:
+            row.status.setToolTip(text if state == "error" else "")
+        if row.editor is not None:
+            row.editor.setStyleSheet(
+                {
+                    "staged": _STAGED_EDITOR_STYLE,
+                    "pending": _PENDING_EDITOR_STYLE,
+                    "error": _ERROR_EDITOR_STYLE,
+                }.get(state, "")
+            )
 
     # ------------------------------------------------------------------
     # Slots
@@ -242,17 +320,18 @@ class ParamsPanel(QWidget):
     def _restore(self, row: _Row) -> None:
         if self._controller is None or row.editor is None:
             return
-        row.editor.setText(format_value(self._controller.setup_params[row.name]))
+        self._write_editor(row, self._controller.setup_params[row.name])
         self._on_edited(row)
 
     def _on_revert(self) -> None:
         if self._controller is None:
             return
         configured = self._controller.configured_params
+        pending = self._controller.pending_params
         for name, row in self._rows.items():
             if not row.changed or row.editor is None:
                 continue
-            row.editor.setText(format_value(configured[name]))
+            self._show_target(row, pending.get(name, configured[name]))
             row.changed = False
             row.error = ""
         self._message.setText("")
@@ -266,9 +345,8 @@ class ParamsPanel(QWidget):
         updates: dict[str, Any] = {}
         parse_failed = False
         for row in changed:
-            assert row.editor is not None
             try:
-                updates[row.name] = parse_value(row.spec, row.editor.text())
+                updates[row.name] = self._read_editor(row)
                 row.error = ""
             except ValueError as exc:
                 row.error = str(exc)
@@ -291,5 +369,6 @@ class ParamsPanel(QWidget):
         for row in changed:
             row.changed = False
             row.error = ""
+            row.target = _UNSET  # refresh re-shows the (normalized) target
         self._message.setText("Applied; changes take effect at the next trial.")
         self._refresh()

@@ -21,7 +21,7 @@ from pydantic_settings import (
     YamlConfigSettingsSource,
 )
 
-from hapticore.core.distributions import parse_distribution
+from hapticore.core.distributions import format_distribution_error, parse_distribution
 
 
 class ZMQConfig(BaseModel):
@@ -308,10 +308,7 @@ class TaskConfig(BaseModel):
             try:
                 parse_distribution(value)
             except ValidationError as exc:
-                details = "; ".join(
-                    f"{'.'.join(str(p) for p in err['loc']) or 'spec'}: {err['msg']}"
-                    for err in exc.errors(include_url=False)
-                )
+                details = format_distribution_error(exc)
                 raise ValueError(
                     f"task.params.{name} is not a valid distribution spec: "
                     f"{details}. Config layers merge mappings key by key, so "

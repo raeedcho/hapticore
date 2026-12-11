@@ -15,7 +15,7 @@ Prerequisites:
     3. xipppy is installed (``pixi run check-xipppy``).
     4. Nothing else has the Teensy's serial port open.
 
-Run (takes about 5 minutes, most of it the 2-minute soak; ``--soak-minutes`` changes that):
+Run (takes about 3 minutes at the default 2-minute soak; ``--soak-minutes`` changes that):
 
     pixi run test-hardware -k teensy
 
@@ -349,6 +349,12 @@ def _check_stopped(edges: Sequence[Edge], stop_s: float, what: str) -> None:
             "it low.",
             pytrace=False,
         )
+    if edges and edges[-1].level == 1:
+        pytest.fail(
+            f"{what}: the last edge in the capture is a rise, so the pin was left high after "
+            "the stop.",
+            pytrace=False,
+        )
 
 
 def _check_camera_pulses(
@@ -482,7 +488,14 @@ def test_sync_stop(
     ripple.clear()
     with _stopping_outputs(teensy):
         _send(teensy, 1, protocol.format_start_sync())
-        ripple.wait(0.7)  # the pin is high, so the stop has an edge to make
+        ripple.wait(0.7)  # rises at 0.5 s, falls at 1.0 s: the pin is high now
+        edges = sma_edges(ripple.events(), 1)
+        if not edges or edges[-1].level != 1:
+            pytest.fail(
+                "The sync pin should be high 0.7 s after S1 but the last SMA1 edge is not "
+                "rising; the stop case cannot be set up.",
+                pytrace=False,
+            )
         _send(teensy, 2, protocol.format_stop_sync())
         ripple.wait(1.5)
         events = ripple.events()
@@ -543,6 +556,11 @@ def test_camera_rate_changes_while_running(
         for p in sma_pulses(events, 2)
         if markers[1] - _tol() <= p.rise_s <= markers[4]
     ]
+    if not pulses:
+        pytest.fail(
+            f"No camera pulses arrived between the T1 and T4 markers. {CAPTURE_MISS_HINT}",
+            pytrace=False,
+        )
     wide = [p for p in pulses if p.width_s is None or p.width_s > CAMERA_MAX_WIDTH_S]
     if wide:
         pytest.fail(

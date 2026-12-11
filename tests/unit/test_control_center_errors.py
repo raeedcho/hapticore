@@ -47,8 +47,10 @@ def window(qapp: QApplication) -> Iterator[ControlCenterWindow]:
 @pytest.fixture(autouse=True)
 def _restore_excepthook() -> Iterator[None]:
     saved = sys.excepthook
+    saved_sigint = signal.getsignal(signal.SIGINT)
     yield
     sys.excepthook = saved
+    signal.signal(signal.SIGINT, saved_sigint)
 
 
 def _bind_running_session(window: ControlCenterWindow) -> MagicMock:

@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QScrollArea,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -93,10 +94,18 @@ class ParamsPanel(QWidget):
         layout = QVBoxLayout(self)
         self._placeholder = QLabel(_PLACEHOLDER)
         layout.addWidget(self._placeholder)
+        # Rows scroll; the message and Apply/Revert below stay pinned.
         self._grid_host = QWidget()
-        self._grid = QGridLayout(self._grid_host)
+        host_layout = QVBoxLayout(self._grid_host)
+        host_layout.setContentsMargins(0, 0, 0, 0)
+        self._grid = QGridLayout()
         self._grid.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self._grid_host)
+        host_layout.addLayout(self._grid)
+        host_layout.addStretch()
+        self._scroll = QScrollArea()
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setWidget(self._grid_host)
+        layout.addWidget(self._scroll, 1)
 
         self._message = QLabel("")
         self._message.setWordWrap(True)
@@ -142,7 +151,7 @@ class ParamsPanel(QWidget):
 
     def _set_bound(self, bound: bool) -> None:
         self._placeholder.setVisible(not bound)
-        self._grid_host.setVisible(bound)
+        self._scroll.setVisible(bound)
         self._apply_btn.setEnabled(bound)
         self._revert_btn.setEnabled(bound)
 

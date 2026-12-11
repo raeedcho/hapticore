@@ -8,7 +8,6 @@ import logging
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QHBoxLayout,
-    QLabel,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -29,6 +28,7 @@ class SessionPanel(QWidget):
     session_stopped = pyqtSignal()
     trials_started = pyqtSignal()
     trials_stopped = pyqtSignal()
+    status_changed = pyqtSignal(str, bool)  # text, is_error
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -39,22 +39,6 @@ class SessionPanel(QWidget):
         self._tick_timer: QTimer | None = None
 
         layout = QVBoxLayout(self)
-
-        # Status row
-        status_row = QHBoxLayout()
-        status_row.addWidget(QLabel("Status:"))
-        self._status_label = QLabel("No session")
-        status_row.addWidget(self._status_label)
-        status_row.addStretch()
-        layout.addLayout(status_row)
-
-        # Session info row
-        session_row = QHBoxLayout()
-        session_row.addWidget(QLabel("Session:"))
-        self._session_id_label = QLabel("")
-        session_row.addWidget(self._session_id_label)
-        session_row.addStretch()
-        layout.addLayout(session_row)
 
         # Button row
         btn_row = QHBoxLayout()
@@ -98,8 +82,9 @@ class SessionPanel(QWidget):
         # Import the task class
         task_class_path = config.task.task_class
         if "." not in task_class_path:
-            self._status_label.setText(
-                f"Error: task_class must be a dotted path, got {task_class_path!r}"
+            self._set_status(
+                f"Error: task_class must be a dotted path, got {task_class_path!r}",
+                is_error=True,
             )
             return
 
@@ -109,7 +94,7 @@ class SessionPanel(QWidget):
             task_cls = getattr(module, class_name)
             task: BaseTask = task_cls()
         except Exception as exc:  # noqa: BLE001
-            self._status_label.setText(f"Error: {exc}")
+            self._set_status(f"Error: {exc}", is_error=True)
             return
 
         session: SessionManager | None = None
@@ -117,7 +102,6 @@ class SessionPanel(QWidget):
         try:
             session = SessionManager(config)
             session.start()
-            self._session_id_label.setText(session.session_id or "")
 
             controller = TaskController(
                 task=task,
@@ -147,7 +131,7 @@ class SessionPanel(QWidget):
             self._session = None
             self._controller = None
             self._task = None
-            self._status_label.setText(f"Error: {exc}")
+            self._set_status(f"Error: {exc}", is_error=True)
             return
 
         self._session = session
@@ -158,7 +142,7 @@ class SessionPanel(QWidget):
         self._stop_block_btn.setEnabled(False)
         self._stop_trial_btn.setEnabled(False)
         self._stop_session_btn.setEnabled(True)
-        self._status_label.setText("Session ready")
+        self._set_status("Session ready")
         self.session_started.emit()
 
     @property
@@ -176,6 +160,9 @@ class SessionPanel(QWidget):
         """The active task instance, or None."""
         return self._task
 
+    def _set_status(self, text: str, *, is_error: bool = False) -> None:
+        self.status_changed.emit(text, is_error)
+
     # ------------------------------------------------------------------
     # Slots
     # ------------------------------------------------------------------
@@ -186,7 +173,7 @@ class SessionPanel(QWidget):
             return
         self._controller.trial_manager.clear_stop_request()
         if not self._controller.start_first_trial():
-            self._status_label.setText("No more trials to run")
+            self._set_status("No more trials to run")
             return
         self._tick_timer = QTimer(self)
         self._tick_timer.setTimerType(Qt.TimerType.PreciseTimer)
@@ -196,7 +183,7 @@ class SessionPanel(QWidget):
         self._stop_block_btn.setEnabled(True)
         self._stop_trial_btn.setEnabled(True)
         self._stop_session_btn.setEnabled(True)
-        self._status_label.setText("Trials running")
+        self._set_status("Trials running")
         self.trials_started.emit()
 
     def _on_tick(self) -> None:
@@ -208,7 +195,7 @@ class SessionPanel(QWidget):
         except Exception:  # noqa: BLE001
             logger.exception("Error during tick — stopping session")
             self._on_stop_session()
-            self._status_label.setText("Error: tick failed (see log)")
+            self._set_status("Error: tick failed (see log)", is_error=True)
             return
         if not still_running:
             self._stop_trials("Complete")
@@ -218,14 +205,14 @@ class SessionPanel(QWidget):
             self._controller.trial_manager.request_stop(after="block")
             self._stop_block_btn.setEnabled(False)
             self._stop_trial_btn.setEnabled(False)
-            self._status_label.setText("Stopping (after block)…")
+            self._set_status("Stopping (after block)…")
 
     def _on_stop_after_trial(self) -> None:
         if self._controller is not None:
             self._controller.trial_manager.request_stop(after="trial")
             self._stop_block_btn.setEnabled(False)
             self._stop_trial_btn.setEnabled(False)
-            self._status_label.setText("Stopping (after trial)…")
+            self._set_status("Stopping (after trial)…")
 
     def _stop_trials(self, reason: str) -> None:
         """Stop the tick timer and update UI. Session stays alive."""
@@ -236,7 +223,7 @@ class SessionPanel(QWidget):
         self._stop_block_btn.setEnabled(False)
         self._stop_trial_btn.setEnabled(False)
         self._stop_session_btn.setEnabled(True)
-        self._status_label.setText(reason)
+        self._set_status(reason)
         self.trials_stopped.emit()
 
     def _on_stop_session(self) -> None:
@@ -278,8 +265,7 @@ class SessionPanel(QWidget):
         self._stop_block_btn.setEnabled(False)
         self._stop_trial_btn.setEnabled(False)
         self._stop_session_btn.setEnabled(False)
-        self._session_id_label.setText("")
-        self._status_label.setText("Stopped")
+        self._set_status("Stopped")
         if trials_were_running:
             self.trials_stopped.emit()
         self.session_stopped.emit()

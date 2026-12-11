@@ -60,6 +60,12 @@ def minimal_config(tmp_path: Path) -> ExperimentConfig:
 # ---------------------------------------------------------------------------
 
 
+def _capture(panel: SessionPanel) -> list[tuple[str, bool]]:
+    statuses: list[tuple[str, bool]] = []
+    panel.status_changed.connect(lambda text, err: statuses.append((text, err)))
+    return statuses
+
+
 class TestSessionPanel:
     def test_initial_state(self, qapp: QApplication) -> None:
         panel = SessionPanel()
@@ -67,7 +73,6 @@ class TestSessionPanel:
         assert not panel._stop_block_btn.isEnabled()
         assert not panel._stop_trial_btn.isEnabled()
         assert not panel._stop_session_btn.isEnabled()
-        assert panel._status_label.text() == "No session"
         assert panel.session is None
         assert panel.task is None
 
@@ -75,9 +80,10 @@ class TestSessionPanel:
         self, qapp: QApplication, minimal_config: ExperimentConfig
     ) -> None:
         panel = SessionPanel()
+        statuses = _capture(panel)
         try:
             panel.start_session(minimal_config)
-            assert panel._status_label.text() == "Session ready"
+            assert statuses[-1] == ("Session ready", False)
             assert panel.session is not None
             assert panel._start_trials_btn.isEnabled()
             assert panel._stop_session_btn.isEnabled()
@@ -109,8 +115,10 @@ class TestSessionPanel:
             }
         )
         panel = SessionPanel()
+        statuses = _capture(panel)
         panel.start_session(bad_config)
-        assert panel._status_label.text().startswith("Error")
+        assert statuses[-1][0].startswith("Error")
+        assert statuses[-1][1] is True
         assert panel.session is None
 
     def test_start_trials_enables_stop_buttons(
@@ -130,6 +138,7 @@ class TestSessionPanel:
         self, qapp: QApplication, minimal_config: ExperimentConfig
     ) -> None:
         panel = SessionPanel()
+        statuses = _capture(panel)
         try:
             panel.start_session(minimal_config)
             panel._on_start_trials()
@@ -137,7 +146,7 @@ class TestSessionPanel:
             assert panel._start_trials_btn.isEnabled()
             assert not panel._stop_block_btn.isEnabled()
             assert not panel._stop_trial_btn.isEnabled()
-            assert panel._status_label.text() == "Paused"
+            assert statuses[-1] == ("Paused", False)
             assert panel.session is not None
         finally:
             panel._on_stop_session()
@@ -146,6 +155,7 @@ class TestSessionPanel:
         self, qapp: QApplication, minimal_config: ExperimentConfig
     ) -> None:
         panel = SessionPanel()
+        statuses = _capture(panel)
         panel.start_session(minimal_config)
         panel._on_stop_session()
         assert not panel._start_trials_btn.isEnabled()
@@ -154,7 +164,7 @@ class TestSessionPanel:
         assert not panel._stop_session_btn.isEnabled()
         assert panel.session is None
         assert panel.task is None
-        assert panel._status_label.text() == "Stopped"
+        assert statuses[-1] == ("Stopped", False)
 
     def test_stop_session_emits_signal(
         self, qapp: QApplication, minimal_config: ExperimentConfig

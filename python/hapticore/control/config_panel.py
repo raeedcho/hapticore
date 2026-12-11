@@ -224,6 +224,20 @@ class ConfigPanel(QWidget):
         self._validated_config = config
         self.config_validated.emit(config)
 
+    def summary_text(self) -> str:
+        """File names of the selected rig, subject, experiment, and extra config."""
+        names = [
+            path.name
+            for combo in (
+                self._rig_combo,
+                self._subject_combo,
+                self._experiment_combo,
+                self._extra_combo,
+            )
+            if (path := combo.currentData(Qt.ItemDataRole.UserRole)) is not None
+        ]
+        return " · ".join(names)
+
     @property
     def validated_config(self) -> ExperimentConfig | None:
         """The last successfully validated config, or None."""

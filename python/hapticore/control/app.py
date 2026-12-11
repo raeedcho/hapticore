@@ -5,12 +5,16 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QApplication,
     QGroupBox,
+    QHBoxLayout,
     QLabel,
     QMainWindow,
     QScrollArea,
+    QSplitter,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -19,6 +23,7 @@ from hapticore.control.config_panel import ConfigPanel
 from hapticore.control.params_panel import ParamsPanel
 from hapticore.control.recording_panel import RecordingPanel
 from hapticore.control.session_panel import SessionPanel
+from hapticore.control.status_strip import ElidedLabel, StatusStrip
 from hapticore.core.config import ExperimentConfig
 
 
@@ -29,20 +34,46 @@ class ControlCenterWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("Hapticore Control Center")
 
-        # Scroll area as central widget
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        self.setCentralWidget(scroll)
+        central = QWidget()
+        self.setCentralWidget(central)
+        central_layout = QVBoxLayout(central)
+        central_layout.setContentsMargins(0, 0, 0, 0)
+        central_layout.setSpacing(0)
 
+        self.status_strip = StatusStrip()
+        central_layout.addWidget(self.status_strip)
+
+        self.splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.splitter.setChildrenCollapsible(False)
+        central_layout.addWidget(self.splitter, 1)
+
+        # Left pane: scrollable column of session-level groups
+        self.left_scroll = QScrollArea()
+        self.left_scroll.setWidgetResizable(True)
+        self.left_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
         container = QWidget()
         layout = QVBoxLayout(container)
+        self.left_scroll.setWidget(container)
+        self.splitter.addWidget(self.left_scroll)
 
-        # Configuration panel
+        # Configuration panel, with a header that shows a summary when collapsed
         config_box = QGroupBox("Configuration")
         config_box_layout = QVBoxLayout(config_box)
+        header_row = QHBoxLayout()
+        self.config_toggle = QToolButton()
+        self.config_toggle.setCheckable(True)
+        self.config_toggle.setChecked(True)
+        header_row.addWidget(self.config_toggle)
+        self.config_summary = ElidedLabel()
+        header_row.addWidget(self.config_summary, 1)
+        config_box_layout.addLayout(header_row)
         self.config_panel = ConfigPanel(configs_root=configs_root)
         config_box_layout.addWidget(self.config_panel)
         layout.addWidget(config_box)
+        self.config_toggle.toggled.connect(self._set_config_expanded)
+        self._set_config_expanded(True)
 
         # Session Controls panel
         self.session_group = QGroupBox("Session Controls")
@@ -59,14 +90,6 @@ class ControlCenterWindow(QMainWindow):
         recording_layout.addWidget(self.recording_panel)
         layout.addWidget(self.recording_group)
 
-        # Parameters panel
-        self.params_group = QGroupBox("Parameters")
-        self.params_group.setEnabled(False)
-        params_layout = QVBoxLayout(self.params_group)
-        self.params_panel = ParamsPanel()
-        params_layout.addWidget(self.params_panel)
-        layout.addWidget(self.params_group)
-
         # Epochs placeholder
         self.epochs_group = QGroupBox("Epochs (reserved)")
         self.epochs_group.setEnabled(False)
@@ -74,15 +97,25 @@ class ControlCenterWindow(QMainWindow):
         epochs_layout.addWidget(QLabel("Epoch controls will go here."))
         layout.addWidget(self.epochs_group)
 
-        # Notes placeholder
+        # Notes placeholder; takes any leftover height
         self.notes_group = QGroupBox("Notes")
         self.notes_group.setEnabled(False)
         notes_layout = QVBoxLayout(self.notes_group)
         notes_layout.addWidget(QLabel("Start a session to enable notes."))
-        layout.addWidget(self.notes_group)
+        layout.addWidget(self.notes_group, 1)
 
-        layout.addStretch()
-        scroll.setWidget(container)
+        # Right pane: Parameters at full height
+        self.params_group = QGroupBox("Parameters")
+        self.params_group.setEnabled(False)
+        params_layout = QVBoxLayout(self.params_group)
+        self.params_panel = ParamsPanel()
+        params_layout.addWidget(self.params_panel)
+        self.splitter.addWidget(self.params_group)
+
+        self.splitter.setStretchFactor(0, 0)
+        self.splitter.setStretchFactor(1, 1)
+        self.splitter.setSizes([480, 720])
+        self.resize(1200, 900)
 
         # Wire config panel signals
         self.config_panel.start_session_btn.clicked.connect(self._on_start_session)
@@ -92,11 +125,15 @@ class ControlCenterWindow(QMainWindow):
         self.session_panel.session_started.connect(self._on_session_started)
         self.session_panel.session_stopped.connect(self._on_session_stopped)
         self.session_panel.trials_started.connect(
-            lambda: self.recording_panel.set_trials_running(True)
+            lambda: self.status_strip.set_trials_running(True)
         )
         self.session_panel.trials_stopped.connect(
-            lambda: self.recording_panel.set_trials_running(False)
+            lambda: self.status_strip.set_trials_running(False)
         )
+
+        # Wire status text to the strip
+        self.session_panel.status_changed.connect(self.status_strip.set_session_status)
+        self.recording_panel.status_changed.connect(self.status_strip.set_recording_status)
 
     def _on_config_validated(self, config: ExperimentConfig) -> None:
         """Enable the Start Session button when a config is validated."""
@@ -113,9 +150,22 @@ class ControlCenterWindow(QMainWindow):
         if self.session_panel.session is None:
             self.config_panel.start_session_btn.setEnabled(True)
 
+    def _set_config_expanded(self, expanded: bool) -> None:
+        """Show the full config panel, or only the one-line summary."""
+        self.config_panel.setVisible(expanded)
+        self.config_summary.setVisible(not expanded)
+        self.config_toggle.setText("Hide" if expanded else "Show")
+        if not expanded:
+            self.config_summary.setText(self.config_panel.summary_text())
+
     def _on_session_started(self) -> None:
-        """Lock the config panel and enable the other control groups."""
+        """Lock the config panel, collapse it, and enable the other control groups."""
         self.config_panel.set_editable(False)
+        self.config_toggle.setChecked(False)
+        self._set_config_expanded(False)  # refresh summary even if already collapsed
+        self.status_strip.set_session(
+            self.session_panel.session, self.session_panel.controller,
+        )
         self.recording_group.setEnabled(True)
         self.recording_panel.set_session(
             self.session_panel.session, self.session_panel.controller,
@@ -125,8 +175,10 @@ class ControlCenterWindow(QMainWindow):
         self.notes_group.setEnabled(True)
 
     def _on_session_stopped(self) -> None:
-        """Unlock the config panel and disable the other control groups."""
+        """Unlock and expand the config panel; disable the other control groups."""
         self.config_panel.set_editable(True)
+        self.config_toggle.setChecked(True)
+        self.status_strip.set_session(None, None)
         self.config_panel.start_session_btn.setEnabled(True)
         self.recording_group.setEnabled(False)
         self.recording_panel.set_session(None, None)
@@ -140,6 +192,5 @@ def run_control_center(configs_root: Path | None = None) -> int:
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName("Hapticore Control Center")
     window = ControlCenterWindow(configs_root=configs_root)
-    window.resize(500, 800)
     window.show()
     return app.exec()

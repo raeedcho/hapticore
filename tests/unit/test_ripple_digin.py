@@ -25,8 +25,10 @@ from tests.hardware.ripple_digin import (
     DiginOverflowError,
     DiginRecorder,
     Edge,
+    Pulse,
     parallel_codes,
     sma_edges,
+    sma_pulses,
 )
 
 # ---------------------------------------------------------------------------
@@ -376,3 +378,62 @@ class TestDiginRecorderWait:
             recorder.wait(2.5)
 
         assert clock.now == pytest.approx(0.25)
+
+
+# ---------------------------------------------------------------------------
+# sma_pulses
+# ---------------------------------------------------------------------------
+
+_T = ripple_digin.TICKS_PER_S
+
+
+def test_sma_pulses_pairs_each_rise_with_next_fall() -> None:
+    events = [
+        _packet(1 * _T, 4, sma2=1),
+        _packet(1 * _T + 3, 4, sma2=0),
+        _packet(2 * _T, 4, sma2=1),
+        _packet(2 * _T + 6, 4, sma2=0),
+    ]
+    pulses = sma_pulses(events, 2)
+    assert [p.rise_s for p in pulses] == pytest.approx([1.0, 2.0])
+    assert [p.width_s for p in pulses] == pytest.approx([1e-4, 2e-4])
+
+
+def test_sma_pulses_ignores_leading_fall() -> None:
+    events = [_packet(5, 8, sma3=0), _packet(_T, 8, sma3=1), _packet(_T + 30, 8, sma3=0)]
+    assert sma_pulses(events, 3) == [Pulse(rise_s=1.0, width_s=pytest.approx(1e-3))]
+
+
+def test_sma_pulses_trailing_rise_has_no_width() -> None:
+    events = [_packet(_T, 2, sma1=1), _packet(_T + 30, 2, sma1=0), _packet(2 * _T, 2, sma1=1)]
+    pulses = sma_pulses(events, 1)
+    assert len(pulses) == 2
+    assert pulses[1] == Pulse(rise_s=2.0, width_s=None)
+
+
+def test_sma_pulses_two_rises_in_a_row_leave_first_without_width() -> None:
+    events = [_packet(_T, 2, sma1=1), _packet(2 * _T, 2, sma1=1), _packet(3 * _T, 2, sma1=0)]
+    assert sma_pulses(events, 1) == [
+        Pulse(rise_s=1.0, width_s=None),
+        Pulse(rise_s=2.0, width_s=pytest.approx(1.0)),
+    ]
+
+
+def test_sma_pulses_ignores_other_inputs() -> None:
+    events = [
+        _packet(_T, 2, sma1=1),
+        _packet(_T + 10, 4, sma2=1),
+        _packet(_T + 20, 1, parallel=0x0100),
+        _packet(_T + 30, 2, sma1=0),
+        _packet(_T + 40, 4, sma2=0),
+    ]
+    assert sma_pulses(events, 1) == [Pulse(rise_s=1.0, width_s=pytest.approx(1e-3))]
+    assert sma_pulses(events, 2) == [
+        Pulse(rise_s=pytest.approx(1.0 + 10 / _T), width_s=pytest.approx(30 / _T))
+    ]
+    assert sma_pulses(events, 4) == []
+
+
+def test_sma_pulses_rejects_bad_input_number() -> None:
+    with pytest.raises(ValueError):
+        sma_pulses([], 5)

@@ -1059,3 +1059,92 @@ class TestMultiSegmentRecording:
             assert mgr.segments[0]["active_params"] == {"hold_time": 0.3}
         finally:
             mgr.stop()
+
+
+# ---------------------------------------------------------------------------
+# TestSessionNotes
+# ---------------------------------------------------------------------------
+
+_NOTES_HEADER = "timestamp_s\ttime_utc\ttrial_number\tsegment\ttext\n"
+
+
+class TestSessionNotes:
+    def test_start_creates_notes_file_with_header(
+        self, minimal_config: ExperimentConfig,
+    ) -> None:
+        mgr = SessionManager(minimal_config)
+        mgr.start()
+        try:
+            assert mgr.session_dir is not None
+            assert (mgr.session_dir / "notes.tsv").read_text() == _NOTES_HEADER
+        finally:
+            mgr.stop()
+
+    def test_notes_before_during_and_after_segment(
+        self, minimal_config_with_logging: ExperimentConfig,
+    ) -> None:
+        mgr = SessionManager(minimal_config_with_logging)
+        mgr.start()
+        try:
+            assert mgr.session_dir is not None
+            mgr.add_note("setup", trial_number=-1)
+            mgr.start_recording(segment_label="baseline")
+            mgr.add_note("tab\there\nand\r\nnewline", trial_number=4)
+            mgr.stop_recording()
+            mgr.add_note("done", trial_number=9)
+            lines = (mgr.session_dir / "notes.tsv").read_text().splitlines()
+        finally:
+            mgr.stop()
+        assert lines[0] + "\n" == _NOTES_HEADER
+        rows = [line.split("\t") for line in lines[1:]]
+        assert [len(r) for r in rows] == [5, 5, 5]
+        assert [r[3] for r in rows] == ["", "baseline", ""]
+        assert [r[2] for r in rows] == ["-1", "4", "9"]
+        assert [r[4] for r in rows] == ["setup", "tab here and  newline", "done"]
+        assert float(rows[0][0]) <= float(rows[1][0]) <= float(rows[2][0])
+        parsed = datetime.datetime.fromisoformat(rows[0][1])
+        assert parsed.tzinfo is not None
+
+    def test_blank_text_raises_and_writes_nothing(
+        self, minimal_config: ExperimentConfig,
+    ) -> None:
+        mgr = SessionManager(minimal_config)
+        mgr.start()
+        try:
+            assert mgr.session_dir is not None
+            with pytest.raises(ValueError):
+                mgr.add_note("  \t\n ", trial_number=-1)
+            assert (mgr.session_dir / "notes.tsv").read_text() == _NOTES_HEADER
+        finally:
+            mgr.stop()
+
+    def test_add_note_without_running_session_raises(
+        self, minimal_config: ExperimentConfig,
+    ) -> None:
+        mgr = SessionManager(minimal_config)
+        with pytest.raises(RuntimeError):
+            mgr.add_note("before start", trial_number=-1)
+        mgr.start()
+        mgr.stop()
+        with pytest.raises(RuntimeError):
+            mgr.add_note("after stop", trial_number=-1)
+
+    def test_each_note_logs_one_info_record(
+        self, minimal_config: ExperimentConfig, caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        mgr = SessionManager(minimal_config)
+        mgr.start()
+        try:
+            with caplog.at_level("INFO", logger="hapticore.session.manager"):
+                caplog.clear()
+                mgr.add_note("first", trial_number=2)
+                mgr.add_note("second", trial_number=3)
+            records = [
+                r for r in caplog.records
+                if r.name == "hapticore.session.manager" and r.levelname == "INFO"
+            ]
+            assert len(records) == 2
+            assert "first" in records[0].getMessage()
+            assert "second" in records[1].getMessage()
+        finally:
+            mgr.stop()

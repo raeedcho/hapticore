@@ -59,6 +59,10 @@ _RIPPLE_READY_POLL_INTERVAL_S = 0.1
 # Brief grace period after readiness for ZMQ subscription propagation.
 _RIPPLE_SUBSCRIPTION_GRACE_S = 0.05
 
+# Session-level experimenter notes file, written by SessionManager.add_note().
+_NOTES_FILE_NAME = "notes.tsv"
+_NOTES_HEADER = "timestamp_s\ttime_utc\ttrial_number\tsegment\ttext\n"
+
 # Shutdown timeouts.
 _RIPPLE_SHUTDOWN_TIMEOUT_S = 5.0
 _RIPPLE_TERMINATE_JOIN_TIMEOUT_S = 2.0
@@ -202,6 +206,7 @@ class SessionManager:
         self._session_dir: Path | None = None
         self._log_stack: contextlib.ExitStack | None = None
         self._start_utc: datetime.datetime | None = None
+        self._running: bool = False
 
         self._segments: list[dict[str, Any]] = []
         self._segment_counter: int = 0
@@ -250,6 +255,7 @@ class SessionManager:
 
         self._session_id = self._build_session_id()
         self._session_dir = self._create_session_dirs()
+        (self._session_dir / _NOTES_FILE_NAME).write_text(_NOTES_HEADER, encoding="utf-8")
 
         # Per-session main.log, attached before any child process starts.
         # Held in its own ExitStack so it is released after everything else,
@@ -348,6 +354,7 @@ class SessionManager:
             raise
 
         self._start_utc = datetime.datetime.now(datetime.UTC)
+        self._running = True
         logger.info("Session started: %s -> %s", self._session_id, self._session_dir)
 
     def stop(self) -> None:
@@ -379,6 +386,7 @@ class SessionManager:
             if self._session_dir is not None:
                 self._write_session_receipt()
         finally:
+            self._running = False
             self._haptic = None
             self._display = None
             self._sync = None
@@ -387,6 +395,33 @@ class SessionManager:
                 self._cleanup_zmq()
             finally:
                 self._close_log_stack()
+
+    def add_note(self, text: str, *, trial_number: int) -> None:
+        """Append a timestamped experimenter note to ``notes.tsv``.
+
+        The file is opened, written and closed per call, so the note is on
+        disk before this returns. ``trial_number`` uses the numbering of
+        ``trials.tsv`` (-1 before the first trial). The segment column holds
+        the active recording segment's label, blank when not recording.
+
+        Raises:
+            ValueError: ``text`` is blank after stripping.
+            RuntimeError: no session is running.
+            OSError: the write failed.
+        """
+        if not text.strip():
+            raise ValueError("Note text is empty")
+        if not self._running or self._session_dir is None:
+            raise RuntimeError("Cannot add a note: no session is running")
+        flat = text.strip().replace("\t", " ").replace("\r", " ").replace("\n", " ")
+        segment = self.current_segment_label or ""
+        time_utc = datetime.datetime.now(datetime.UTC).isoformat()
+        row = f"{time.monotonic()}\t{time_utc}\t{trial_number}\t{segment}\t{flat}\n"
+        with (self._session_dir / _NOTES_FILE_NAME).open(
+            "a", encoding="utf-8", newline="",
+        ) as f:
+            f.write(row)
+        logger.info("Note (trial %d, segment %r): %s", trial_number, segment, flat)
 
     def _close_log_stack(self) -> None:
         """Detach and close this session's main.log handler."""

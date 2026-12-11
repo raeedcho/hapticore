@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (
 )
 
 from hapticore.control.config_panel import ConfigPanel
+from hapticore.control.notes_panel import NotesPanel
 from hapticore.control.params_panel import ParamsPanel
 from hapticore.control.recording_panel import RecordingPanel
 from hapticore.control.session_panel import SessionPanel
@@ -99,11 +100,12 @@ class ControlCenterWindow(QMainWindow):
         epochs_layout.addWidget(QLabel("Epoch controls will go here."))
         layout.addWidget(self.epochs_group)
 
-        # Notes placeholder; takes any leftover height
+        # Notes panel; takes any leftover height
         self.notes_group = QGroupBox("Notes")
         self.notes_group.setEnabled(False)
         notes_layout = QVBoxLayout(self.notes_group)
-        notes_layout.addWidget(QLabel("Start a session to enable notes."))
+        self.notes_panel = NotesPanel()
+        notes_layout.addWidget(self.notes_panel)
         layout.addWidget(self.notes_group, 1)
 
         # Right pane: Parameters at full height
@@ -183,6 +185,9 @@ class ControlCenterWindow(QMainWindow):
         )
         self.params_panel.set_controller(self.session_panel.controller)
         self.params_group.setEnabled(True)
+        self.notes_panel.set_session(
+            self.session_panel.session, self.session_panel.controller,
+        )
         self.notes_group.setEnabled(True)
 
     def _on_session_stopped(self) -> None:
@@ -195,6 +200,7 @@ class ControlCenterWindow(QMainWindow):
         self.recording_panel.set_session(None, None)
         self.params_panel.set_controller(None)
         self.params_group.setEnabled(False)
+        self.notes_panel.set_session(None, None)
         self.notes_group.setEnabled(False)
 
 

@@ -126,24 +126,6 @@ class ParamUpdate:
 
 
 @dataclasses.dataclass(slots=True)
-class SessionNote:
-    """Timestamped experimenter note, published on TOPIC_EVENT.
-
-    The control center publishes these when the experimenter types a
-    note. DataLoggerProcess routes them to a separate
-    ``{session_id}_notes.tsv`` file.
-
-    ``trial_number`` is the trial active at the time the note was
-    entered, or -1 if no trial is active (e.g., before the first
-    trial or between recording segments).
-    """
-
-    timestamp: float
-    trial_number: int
-    text: str
-
-
-@dataclasses.dataclass(slots=True)
 class TrialResult:
     """Structured trial log entry, published on TOPIC_EVENT.
 
@@ -175,7 +157,6 @@ MessageType = (
     | CommandResponse
     | SessionControl
     | ParamUpdate
-    | SessionNote
     | TrialResult
 )
 
@@ -200,7 +181,6 @@ def deserialize(
     | type[CommandResponse]
     | type[SessionControl]
     | type[ParamUpdate]
-    | type[SessionNote]
     | type[TrialResult],
 ) -> MessageType:
     """Deserialize msgpack bytes to a message dataclass."""

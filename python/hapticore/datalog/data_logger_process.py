@@ -30,14 +30,13 @@ _JSON_COMPACT_SEPARATORS = (",", ":")
 
 
 class DataLoggerProcess(multiprocessing.Process):
-    """Subprocess writing behavioral events, haptic state, session
-    notes, trial results, and parameter changes to disk.
+    """Subprocess writing behavioral events, haptic state, trial
+    results, and parameter changes to disk.
 
     Subscribes to two ZMQ streams:
     - event_pub_address / TOPIC_EVENT: StateTransition, TrialEvent,
-      ParamUpdate, TrialResult, and SessionNote messages.
+      ParamUpdate, and TrialResult messages.
       StateTransition and TrialEvent are appended to a TSV events
-      file. SessionNote messages are routed to a separate notes TSV
       file. TrialResult messages are routed to a separate trials TSV
       file. ParamUpdate messages are routed to a separate params TSV
       file. ``ParamUpdate.trial_number`` is the first trial that uses
@@ -56,7 +55,7 @@ class DataLoggerProcess(multiprocessing.Process):
     signaling ready. There is no ``start_recording`` handling: a process
     started for one segment has nothing to start.
 
-    Flushing: the four TSV files are line-buffered, so each row reaches
+    Flushing: the three TSV files are line-buffered, so each row reaches
     the OS as soon as it is written and a crash of a hapticore process
     loses no logged rows. ``haptic.bin`` stays block-buffered; a crash
     loses at most its last buffer (a few KB). Rows reach the OS page
@@ -68,7 +67,6 @@ class DataLoggerProcess(multiprocessing.Process):
 
     File layout (under session_dir/behavior/):
     - {session_id}_events.tsv: tab-separated behavioral events
-    - {session_id}_notes.tsv: tab-separated experimenter notes
     - {session_id}_trials.tsv: tab-separated trial log, including the
       parameter values each trial used
     - {session_id}_params.tsv: tab-separated log of applied parameter
@@ -113,7 +111,6 @@ class DataLoggerProcess(multiprocessing.Process):
         events_path = behavior_dir / f"{self._session_id}_events.tsv"
         haptic_bin_path = behavior_dir / f"{self._session_id}_haptic.bin"
         haptic_sidecar_path = behavior_dir / f"{self._session_id}_haptic.json"
-        notes_path = behavior_dir / f"{self._session_id}_notes.tsv"
         trials_path = behavior_dir / f"{self._session_id}_trials.tsv"
         params_path = behavior_dir / f"{self._session_id}_params.tsv"
 
@@ -122,17 +119,15 @@ class DataLoggerProcess(multiprocessing.Process):
         # The finally block below owns closing whatever was opened.
         events_file: TextIO | None = None
         haptic_file: BinaryIO | None = None
-        notes_file: TextIO | None = None
         trials_file: TextIO | None = None
         params_file: TextIO | None = None
         try:
             events_file, haptic_file = self._open_files(events_path, haptic_bin_path)
-            notes_file = self._open_notes_file(notes_path)
             trials_file = self._open_trials_file(trials_path)
             params_file = self._open_params_file(params_path)
         except Exception:
             logger.exception("DataLogger: could not open behavior files")
-            self._close_all(events_file, haptic_file, notes_file, trials_file, params_file)
+            self._close_all(events_file, haptic_file, trials_file, params_file)
             raise
 
         # ZMQ setup: two SUB sockets
@@ -178,12 +173,11 @@ class DataLoggerProcess(multiprocessing.Process):
                         action = msg.get("action")
                         if action == "stop_recording" and recording:
                             self._close_all(
-                                events_file, haptic_file, notes_file,
+                                events_file, haptic_file,
                                 trials_file, params_file,
                             )
                             events_file = None
                             haptic_file = None
-                            notes_file = None
                             trials_file = None
                             params_file = None
                             self._write_haptic_sidecar(
@@ -197,11 +191,7 @@ class DataLoggerProcess(multiprocessing.Process):
 
                     elif recording and events_file is not None:
                         try:
-                            if msg_type == "SessionNote" and notes_file is not None:
-                                line = self._format_note(msg)
-                                if line is not None:
-                                    notes_file.write(line)
-                            elif msg_type == "TrialResult" and trials_file is not None:
+                            if msg_type == "TrialResult" and trials_file is not None:
                                 line = self._format_trial_result(msg)
                                 if line is not None:
                                     trials_file.write(line)
@@ -233,7 +223,7 @@ class DataLoggerProcess(multiprocessing.Process):
                             last_error_log_time = now
 
         finally:
-            self._close_all(events_file, haptic_file, notes_file, trials_file, params_file)
+            self._close_all(events_file, haptic_file, trials_file, params_file)
             if recording:
                 self._write_haptic_sidecar(
                     haptic_sidecar_path, haptic_sample_count,
@@ -280,37 +270,6 @@ class DataLoggerProcess(multiprocessing.Process):
         if haptic_file is not None:
             haptic_file.flush()
             haptic_file.close()
-
-    @staticmethod
-    def _open_notes_file(notes_path: Path) -> TextIO:
-        """Open the notes TSV file for writing.
-
-        Writes the TSV header line on open.
-        """
-        notes_file: TextIO = notes_path.open("w", newline="", buffering=1)
-        notes_file.write("timestamp_s\ttrial_number\ttext\n")
-        return notes_file
-
-    @staticmethod
-    def _format_note(msg: dict[str, Any]) -> str | None:
-        """Format a SessionNote message dict as a TSV line.
-
-        Returns None if required fields are missing.
-
-        Columns: timestamp_s, trial_number, text
-        Tab and newline characters in the note text are replaced with
-        spaces to preserve TSV structure.
-        """
-        try:
-            text = (
-                str(msg["text"])
-                .replace("\t", " ")
-                .replace("\r", " ")
-                .replace("\n", " ")
-            )
-            return f"{msg['timestamp']}\t{msg['trial_number']}\t{text}\n"
-        except KeyError:
-            return None
 
     @staticmethod
     def _open_params_file(params_path: Path) -> TextIO:

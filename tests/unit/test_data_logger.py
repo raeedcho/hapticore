@@ -614,103 +614,6 @@ class TestConfigChanges:
 
 
 # ---------------------------------------------------------------------------
-# TestFormatNote
-# ---------------------------------------------------------------------------
-
-
-class TestFormatNote:
-    def test_session_note_format(self) -> None:
-        msg: dict[str, Any] = {
-            "__msg_type__": "SessionNote",
-            "timestamp": 5.678,
-            "trial_number": 12,
-            "text": "adjusted mirror",
-        }
-        result = DataLoggerProcess._format_note(msg)
-        assert result == "5.678\t12\tadjusted mirror\n"
-
-    def test_tab_in_text_replaced(self) -> None:
-        msg: dict[str, Any] = {
-            "__msg_type__": "SessionNote",
-            "timestamp": 1.0,
-            "trial_number": 0,
-            "text": "has\ttab",
-        }
-        result = DataLoggerProcess._format_note(msg)
-        assert result is not None
-        assert "\t" not in result.split("\t", 2)[2].rstrip("\n")
-        parts = result.rstrip("\n").split("\t")
-        assert len(parts) == 3  # TSV structure preserved
-
-    def test_newline_in_text_replaced(self) -> None:
-        msg: dict[str, Any] = {
-            "__msg_type__": "SessionNote",
-            "timestamp": 1.0,
-            "trial_number": 0,
-            "text": "line1\nline2",
-        }
-        result = DataLoggerProcess._format_note(msg)
-        assert result is not None
-        assert result.count("\n") == 1  # only the trailing newline
-
-    def test_carriage_return_in_text_replaced(self) -> None:
-        msg: dict[str, Any] = {
-            "__msg_type__": "SessionNote",
-            "timestamp": 1.0,
-            "trial_number": 0,
-            "text": "line1\r\nline2",
-        }
-        result = DataLoggerProcess._format_note(msg)
-        assert result is not None
-        assert "\r" not in result
-        assert result.count("\n") == 1
-
-    def test_missing_field_returns_none(self) -> None:
-        msg: dict[str, Any] = {
-            "__msg_type__": "SessionNote",
-            "timestamp": 1.0,
-            # trial_number missing
-        }
-        result = DataLoggerProcess._format_note(msg)
-        assert result is None
-
-    def test_note_columns_order(self) -> None:
-        msg: dict[str, Any] = {
-            "__msg_type__": "SessionNote",
-            "timestamp": 9.99,
-            "trial_number": 47,
-            "text": "monkey drowsy",
-        }
-        result = DataLoggerProcess._format_note(msg)
-        assert result is not None
-        parts = result.rstrip("\n").split("\t")
-        assert parts == ["9.99", "47", "monkey drowsy"]
-
-
-# ---------------------------------------------------------------------------
-# TestOpenNotesFile
-# ---------------------------------------------------------------------------
-
-
-class TestOpenNotesFile:
-    def test_header_written(self, tmp_path: Path) -> None:
-        notes_path = tmp_path / "test_notes.tsv"
-        f = DataLoggerProcess._open_notes_file(notes_path)
-        f.close()
-        content = notes_path.read_text()
-        assert content == "timestamp_s\ttrial_number\ttext\n"
-
-    def test_file_is_writable(self, tmp_path: Path) -> None:
-        notes_path = tmp_path / "test_notes.tsv"
-        f = DataLoggerProcess._open_notes_file(notes_path)
-        f.write("1.0\t5\ttest note\n")
-        f.close()
-        lines = notes_path.read_text().strip().split("\n")
-        assert len(lines) == 2  # header + 1 note
-        assert lines[1] == "1.0\t5\ttest note"
-
-
-# ---------------------------------------------------------------------------
 # TestFormatTrialResult
 # ---------------------------------------------------------------------------
 
@@ -942,7 +845,6 @@ class TestDataLoggerRouting:
             TOPIC_SESSION,
             ParamUpdate,
             SessionControl,
-            SessionNote,
             StateTransition,
             serialize,
         )
@@ -959,7 +861,6 @@ class TestDataLoggerRouting:
         proc = DataLoggerProcess(tmp_path, "s", zmq_config, ready_event=ready)
         behavior = tmp_path / "behavior"
         events_path = behavior / "s_events.tsv"
-        notes_path = behavior / "s_notes.tsv"
         params_path = behavior / "s_params.tsv"
         sidecar_path = behavior / "s_haptic.json"
 
@@ -978,13 +879,16 @@ class TestDataLoggerRouting:
             proc.start()
             assert ready.wait(10.0)
             # The files exist as soon as the logger is ready, so they don't
-            # prove the subscription is live. Republish a note until it lands
-            # (PUB/SUB drops pre-connection messages).
-            note = SessionNote(timestamp=0.5, trial_number=-1, text="handshake")
+            # prove the subscription is live. Republish a param update until
+            # it lands (PUB/SUB drops pre-connection messages).
+            hello = ParamUpdate(
+                timestamp=0.5, trial_number=-1, param="handshake",
+                old_value=0, new_value=1,
+            )
             wait_for(
-                lambda: "handshake" in notes_path.read_text(),
+                lambda: "handshake" in params_path.read_text(),
                 "subscription handshake",
-                lambda: pub.publish(TOPIC_EVENT, serialize(note)),
+                lambda: pub.publish(TOPIC_EVENT, serialize(hello)),
             )
 
             transition = StateTransition(
@@ -1018,7 +922,7 @@ class TestDataLoggerRouting:
         assert params_lines[0] == (
             "timestamp_s\ttrial_number\tparam\told_value\tnew_value"
         )
-        assert params_lines[1] == "2.0\t4\thold_time\t0.5\t0.3"
+        assert params_lines[-1] == "2.0\t4\thold_time\t0.5\t0.3"
 
 
 # ---------------------------------------------------------------------------
@@ -1034,7 +938,6 @@ class TestLineBufferedOpeners:
         [
             (lambda p: DataLoggerProcess._open_files(p, p.with_suffix(".bin"))[0],
              "events.tsv", "1.0\t1\tstate\treach\t5\n"),
-            (DataLoggerProcess._open_notes_file, "notes.tsv", "1.0\t1\thello\n"),
             (DataLoggerProcess._open_trials_file, "trials.tsv", "1.0\t1\t0\tsuccess\t{}\t{}\t{}\n"),
             (DataLoggerProcess._open_params_file, "params.tsv", "1.0\t1\tp\t1\t2\n"),
         ],
@@ -1097,7 +1000,6 @@ class TestLoggerStartup:
             behavior = tmp_path / "behavior"
             headers = {
                 "s_events.tsv": "timestamp_s\ttrial_number\tmsg_type\tname\tevent_code\n",
-                "s_notes.tsv": "timestamp_s\ttrial_number\ttext\n",
                 "s_trials.tsv": (
                     "timestamp_s\ttrial_number\tblock_number\t"
                     "outcome\tcondition\tparams\textra_data\n"
@@ -1137,7 +1039,7 @@ class TestLoggerCrashSafety:
 
         from hapticore.core.messages import (
             TOPIC_EVENT,
-            SessionNote,
+            ParamUpdate,
             StateTransition,
             TrialResult,
             serialize,
@@ -1148,16 +1050,19 @@ class TestLoggerCrashSafety:
         behavior = tmp_path / "behavior"
         behavior.mkdir()
         proc, ready, ctx, pub, _ = _make_real_logger(tmp_path, "kill")
-        notes = behavior / "s_notes.tsv"
+        params = behavior / "s_params.tsv"
         trials = behavior / "s_trials.tsv"
         events = behavior / "s_events.tsv"
         try:
             proc.start()
             assert ready.wait(10.0)
-            note = SessionNote(timestamp=0.5, trial_number=-1, text="handshake")
+            hello = ParamUpdate(
+                timestamp=0.5, trial_number=-1, param="handshake",
+                old_value=0, new_value=1,
+            )
             _wait_for(
-                lambda: "handshake" in notes.read_text(), "handshake",
-                lambda: pub.publish(TOPIC_EVENT, serialize(note)),
+                lambda: "handshake" in params.read_text(), "handshake",
+                lambda: pub.publish(TOPIC_EVENT, serialize(hello)),
             )
             pub.publish(TOPIC_EVENT, serialize(TrialResult(
                 timestamp=1.0, trial_number=7, block_number=0, outcome="success",

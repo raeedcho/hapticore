@@ -126,26 +126,113 @@ class TestRows:
         for name in ("target_radius", "reward_ms", "reach_timeout", "hold_time"):
             assert panel._rows[name].editor is not None
 
-    def test_randomizable_rows_use_distribution_editor_on_second_line(
+    def test_randomizable_rows_put_checkbox_and_head_on_main_line(
         self, panel: ParamsPanel,
     ) -> None:
         grid = panel._grid
+
+        def cell(widget: Any) -> tuple[int, int]:
+            pos = grid.getItemPosition(grid.indexOf(widget))
+            return pos[0], pos[1]
+
+        headers = [grid.itemAtPosition(0, c).widget().text() for c in range(7)]  # type: ignore[union-attr]
+        assert headers[2:5] == ["<b>This trial</b>", "<b>Random</b>", "<b>Edit</b>"]
         for name, row in panel._rows.items():
-            assert row.editor is not None or not row.spec.editable
+            if not row.spec.editable:
+                assert row.editor is None, name
+                continue
+            main, col = cell(row.status)
+            assert col == 6
             if row.spec.randomizable:
-                assert isinstance(row.editor, DistributionEditor)
+                editor = row.editor
+                assert isinstance(editor, DistributionEditor)
+                assert cell(editor.checkbox) == (main, 3)
+                assert editor.checkbox.text() == ""
+                assert cell(editor.head) == (main, 4)
                 assert row.restore is not None
-                idx = grid.indexOf(row.editor)
-                editor_row = grid.getItemPosition(idx)[0]
-                status_row = grid.getItemPosition(grid.indexOf(row.status))[0]
-                assert editor_row == status_row + 1
-                restore_row = grid.getItemPosition(grid.indexOf(row.restore))[0]
-                assert restore_row == editor_row
-            elif row.editor is not None:
+                assert cell(row.restore) == (main, 5)
+                fields_row, fields_col = cell(editor.fields_line)
+                assert (fields_row, fields_col) == (main + 1, 1)
+            else:
                 assert isinstance(row.editor, QLineEdit), name
-                assert grid.getItemPosition(grid.indexOf(row.editor))[0] == (
-                    grid.getItemPosition(grid.indexOf(row.status))[0]
-                )
+                assert cell(row.editor) == (main, 4)
+                assert row.restore is not None
+                assert cell(row.restore) == (main, 5)
+
+
+class TestFieldsLine:
+    def test_starts_hidden_even_for_a_distribution(self, panel: ParamsPanel) -> None:
+        editor = _dist_editor(panel, "hold_time")
+        assert editor.value() == _UNIFORM
+        assert editor.fields_line.isHidden()
+        assert not editor.fields_open
+
+    def test_toggle_shows_and_hides_without_editing(self, panel: ParamsPanel) -> None:
+        editor = _dist_editor(panel, "hold_time")
+        row = panel._rows["hold_time"]
+        editor._toggle.click()
+        assert not editor.fields_line.isHidden()
+        assert editor.fields_open
+        editor._toggle.click()
+        assert editor.fields_line.isHidden()
+        assert not row.changed
+        assert _status(panel, "hold_time") == ""
+
+    def test_checking_randomize_opens(self, panel: ParamsPanel) -> None:
+        editor = _dist_editor(panel, "hold_time")
+        editor.set_value(0.5)
+        assert not editor.checkbox.isChecked()
+        assert editor.fields_line.isHidden()
+        editor.checkbox.click()
+        assert not editor.fields_line.isHidden()
+
+    def test_picking_a_type_opens(self, panel: ParamsPanel) -> None:
+        editor = _dist_editor(panel, "hold_time")
+        assert editor.fields_line.isHidden()
+        editor._combo.setCurrentIndex(1)
+        editor._combo.activated.emit(1)
+        assert not editor.fields_line.isHidden()
+
+    def test_restoring_a_distribution_opens(
+        self, panel: ParamsPanel, controller: TaskController,
+    ) -> None:
+        controller.request_param_updates({"hold_time": 0.5})
+        assert controller.start_first_trial()
+        panel._refresh()
+        editor = _dist_editor(panel, "hold_time")
+        assert editor.fields_line.isHidden()
+        restore = panel._rows["hold_time"].restore
+        assert restore is not None
+        restore.click()
+        assert not editor.fields_line.isHidden()
+
+    def test_error_opens(self, panel: ParamsPanel) -> None:
+        _type_field(panel, "hold_time", "high", "")
+        _dist_editor(panel, "hold_time").set_fields_open(False)
+        panel._on_apply()
+        assert panel._rows["hold_time"].shown[0] == "error"
+        assert not _dist_editor(panel, "hold_time").fields_line.isHidden()
+
+    def test_set_value_and_refresh_leave_open_state(
+        self, panel: ParamsPanel, controller: TaskController,
+    ) -> None:
+        editor = _dist_editor(panel, "hold_time")
+        editor.set_value(0.5)
+        editor.set_value(_UNIFORM)
+        assert editor.fields_line.isHidden()
+        editor._toggle.click()
+        controller.request_param_updates({"hold_time": {**_UNIFORM, "high": 0.9}})
+        panel._refresh()  # shows the new target in the unchanged row
+        assert editor.value()["high"] == 0.9  # type: ignore[index]
+        assert not editor.fields_line.isHidden()
+        editor.set_value(_UNIFORM)
+        assert not editor.fields_line.isHidden()
+
+    def test_styles_reach_head_and_fields_line(self, panel: ParamsPanel) -> None:
+        editor = _dist_editor(panel, "hold_time")
+        _type_field(panel, "hold_time", "low", "0.2")
+        assert "1a6fd1" in editor.head.styleSheet()
+        assert "1a6fd1" in editor.fields_line.styleSheet()
 
     def test_only_randomizable_rows_show_trial_value(self, panel: ParamsPanel) -> None:
         assert panel._rows["hold_time"].trial is not None
@@ -285,6 +372,23 @@ class TestApply:
         }
         assert styles["target_radius"] != styles["reach_timeout"]
         assert all(styles.values())
+
+    def test_staged_row_with_pending_value_shows_it(
+        self, panel: ParamsPanel, controller: TaskController,
+    ) -> None:
+        _type(panel, "target_radius", "0.02")
+        panel._on_apply()
+        _type(panel, "target_radius", "0.03")
+        assert _status(panel, "target_radius") == "not applied (pending: 0.02)"
+        row = panel._rows["target_radius"]
+        assert row.shown[0] == "staged"
+        assert "1a6fd1" in row.editor.styleSheet()  # type: ignore[union-attr]
+        assert row.status.toolTip() == (
+            "Your edit isn't applied yet. "
+            "Until you apply it, the pending value takes effect at the next trial."
+        )
+        panel._on_revert()
+        assert _status(panel, "target_radius") == "pending: 0.02"
 
     def test_apply_queues_randomizable_spec_from_fields(
         self, panel: ParamsPanel, controller: TaskController,

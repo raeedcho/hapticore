@@ -4,6 +4,11 @@ A Randomize checkbox switches between a plain number box and a distribution
 editor: a type dropdown plus one box per field of that type. The editor never
 invents numbers; new fields start blank.
 
+The editor is a ``QObject`` that builds three widgets for the parameters panel
+to place in different grid cells: ``checkbox``, ``head`` (the number box, or
+the type dropdown and a show/hide toggle) and ``fields_line`` (every field of
+the selected type on one line, collapsible).
+
 ``edited`` fires only for user edits. The editor connects to ``clicked``,
 ``activated`` and ``textEdited``, never to ``toggled``,
 ``currentIndexChanged`` or ``textChanged``, because those also fire when
@@ -15,7 +20,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from PyQt6.QtCore import pyqtSignal
+from PyQt6.QtCore import QObject, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -23,7 +28,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QLineEdit,
     QStackedWidget,
-    QVBoxLayout,
+    QToolButton,
     QWidget,
 )
 
@@ -31,6 +36,14 @@ from hapticore.tasks.base import ParamSpec
 
 # Dropdown labels, in dropdown order.
 DISTRIBUTION_LABELS: dict[str, str] = {
+    "uniform": "Uniform",
+    "truncated_normal": "Normal",
+    "truncated_exponential": "Exponential",
+    "choice": "Choice",
+}
+
+# Full names, shown as the dropdown items' tooltips.
+_FULL_NAMES: dict[str, str] = {
     "uniform": "Uniform",
     "truncated_normal": "Truncated normal",
     "truncated_exponential": "Truncated exponential",
@@ -47,14 +60,6 @@ DISTRIBUTION_FIELDS: dict[str, tuple[str, ...]] = {
 
 # Fields that may be left blank.
 OPTIONAL_FIELDS = frozenset({"weights"})
-
-# Which fields share a line, top to bottom.
-_LINES: dict[str, tuple[tuple[str, ...], ...]] = {
-    "uniform": (("low", "high"),),
-    "truncated_normal": (("mean", "std"), ("low", "high")),
-    "truncated_exponential": (("scale",), ("low", "high")),
-    "choice": (("values",), ("weights",)),
-}
 
 _INT_TYPES = ("choice",)  # ADR-018: int parameters take only choice
 
@@ -97,42 +102,85 @@ def _parse_field(field: str, kind: type, text: str) -> Any:
         raise ValueError(f"{field}: expected a number, got {text!r}") from None
 
 
-class DistributionEditor(QWidget):
+class DistributionEditor(QObject):
     """Number box, or distribution type and fields, for one randomizable parameter."""
 
     edited = pyqtSignal()
 
-    def __init__(self, spec: ParamSpec, parent: QWidget | None = None) -> None:
+    def __init__(self, spec: ParamSpec, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._kind: type = spec.type
         self._types = list(_INT_TYPES) if spec.type is int else list(DISTRIBUTION_LABELS)
         self._range = f"[{spec.min}, {spec.max}]"
+        self._open = False  # the fields line is expanded (when Randomize is on)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
+        # Never shown; owns the widgets until the panel places them in its grid,
+        # so showing one before then cannot open a stray top-level window.
+        self._host = QWidget()
 
-        top = QHBoxLayout()
-        self._randomize = QCheckBox("Randomize")
+        self._randomize = QCheckBox(self._host)
+        self._randomize.setToolTip("Draw this parameter from a distribution each trial")
+
+        self._head = QWidget(self._host)
+        head_layout = QHBoxLayout(self._head)
+        head_layout.setContentsMargins(0, 0, 0, 0)
         self._number = QLineEdit()
         self._combo = QComboBox()
-        for name in self._types:
+        for index, name in enumerate(self._types):
             self._combo.addItem(DISTRIBUTION_LABELS[name], name)
-        top.addWidget(self._randomize)
-        top.addWidget(self._number)
-        top.addWidget(self._combo)
-        top.addStretch()
-        layout.addLayout(top)
+            self._combo.setItemData(
+                index, _FULL_NAMES[name], Qt.ItemDataRole.ToolTipRole,
+            )
+        self._toggle = QToolButton()
+        self._toggle.setCheckable(True)
+        self._toggle.setAutoRaise(True)
+        self._toggle.setToolTip("Show or hide the distribution fields")
+        head_layout.addWidget(self._number)
+        head_layout.addWidget(self._combo)
+        head_layout.addWidget(self._toggle)
 
+        self._fields_line = QWidget(self._host)
+        line_layout = QHBoxLayout(self._fields_line)
+        line_layout.setContentsMargins(0, 0, 0, 0)
         self._pages = QStackedWidget()
         self._fields: dict[str, dict[str, QLineEdit]] = {}
         for name in self._types:
             self._pages.addWidget(self._build_page(name))
-        layout.addWidget(self._pages)
+        line_layout.addWidget(self._pages)
 
         self._randomize.clicked.connect(self._on_randomize_clicked)
         self._combo.activated.connect(self._on_type_activated)
         self._number.textEdited.connect(self._on_text_edited)
+        self._toggle.clicked.connect(self._on_toggle_clicked)
         self._show_mode(False)
+
+    @property
+    def checkbox(self) -> QCheckBox:
+        """The Randomize checkbox; it has no text, the panel's header labels it."""
+        return self._randomize
+
+    @property
+    def head(self) -> QWidget:
+        """The number box, or the type dropdown and the show/hide toggle."""
+        return self._head
+
+    @property
+    def fields_line(self) -> QWidget:
+        """The selected type's fields on one line; hidden while collapsed."""
+        return self._fields_line
+
+    @property
+    def fields_open(self) -> bool:
+        return self._open
+
+    def set_fields_open(self, is_open: bool) -> None:
+        """Expand or collapse the fields line. Never emits ``edited``."""
+        self._open = is_open
+        self._toggle.setChecked(is_open)
+        self._toggle.setArrowType(
+            Qt.ArrowType.DownArrow if is_open else Qt.ArrowType.RightArrow
+        )
+        self._fields_line.setVisible(is_open and self._randomize.isChecked())
 
     # ------------------------------------------------------------------
     # Public API
@@ -185,22 +233,19 @@ class DistributionEditor(QWidget):
 
     def _build_page(self, kind: str) -> QWidget:
         page = QWidget()
-        page_layout = QVBoxLayout(page)
+        page_layout = QHBoxLayout(page)
         page_layout.setContentsMargins(0, 0, 0, 0)
         edits: dict[str, QLineEdit] = {}
-        for line in _LINES[kind]:
-            row = QHBoxLayout()
-            for field in line:
-                label = QLabel(field)
-                edit = QLineEdit()
-                tip = self._tooltip(field)
-                label.setToolTip(tip)
-                edit.setToolTip(tip)
-                edit.textEdited.connect(self._on_text_edited)
-                edits[field] = edit
-                row.addWidget(label)
-                row.addWidget(edit)
-            page_layout.addLayout(row)
+        for field in DISTRIBUTION_FIELDS[kind]:
+            label = QLabel(field)
+            edit = QLineEdit()
+            tip = self._tooltip(field)
+            label.setToolTip(tip)
+            edit.setToolTip(tip)
+            edit.textEdited.connect(self._on_text_edited)
+            edits[field] = edit
+            page_layout.addWidget(label)
+            page_layout.addWidget(edit)
         self._fields[kind] = edits
         return page
 
@@ -235,7 +280,8 @@ class DistributionEditor(QWidget):
     def _show_mode(self, randomize: bool) -> None:
         self._number.setVisible(not randomize)
         self._combo.setVisible(randomize)
-        self._pages.setVisible(randomize)
+        self._toggle.setVisible(randomize)
+        self.set_fields_open(self._open)  # keeps the open state, updates visibility
 
     # ------------------------------------------------------------------
     # User edits
@@ -246,6 +292,8 @@ class DistributionEditor(QWidget):
         self._number.setText("")
         if checked:
             self._select_type(self._types[0])
+        if checked:
+            self._open = True
         self._show_mode(checked)
         self.edited.emit()
 
@@ -256,10 +304,14 @@ class DistributionEditor(QWidget):
         self._select_type(new_kind)
         for field, edit in self._fields[new_kind].items():
             edit.setText(carried.get(field, ""))
+        self.set_fields_open(True)
         self.edited.emit()
 
     def _current_type_of_page(self) -> str:
         return self._types[self._pages.currentIndex()]
+
+    def _on_toggle_clicked(self, checked: bool) -> None:
+        self.set_fields_open(checked)  # a view change, not an edit
 
     def _on_text_edited(self, _text: str) -> None:
         self.edited.emit()

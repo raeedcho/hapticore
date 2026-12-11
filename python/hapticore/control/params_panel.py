@@ -42,6 +42,10 @@ _ERROR_EDITOR_STYLE = "QLineEdit, QComboBox { border: 2px solid #c00; }"
 _PENDING_TOOLTIP = (
     "Takes effect at the next trial. To cancel, enter the current value and apply."
 )
+_STAGED_TOOLTIP = (
+    "Your edit isn't applied yet. "
+    "Until you apply it, the pending value takes effect at the next trial."
+)
 _PLACEHOLDER = "Start a session to enable parameters."
 _UNSET: Any = object()  # a row's editor has not been set from a target yet
 
@@ -184,7 +188,7 @@ class ParamsPanel(QWidget):
 
     def _build_rows(self, controller: TaskController) -> None:
         for col, title in enumerate(
-            ["Parameter", "Current", "This trial", "Edit", "", "Status"],
+            ["Parameter", "Current", "This trial", "Random", "Edit", "", "Status"],
         ):
             header = QLabel(f"<b>{title}</b>" if title else "")
             self._grid.addWidget(header, 0, col)
@@ -198,7 +202,7 @@ class ParamsPanel(QWidget):
             row.status.setWordWrap(True)
             self._grid.addWidget(name_label, grid_row, 0)
             self._grid.addWidget(row.current, grid_row, 1)
-            self._grid.addWidget(row.status, grid_row, 5)
+            self._grid.addWidget(row.status, grid_row, 6)
             if spec.randomizable:
                 row.trial = QLabel()
                 self._grid.addWidget(row.trial, grid_row, 2)
@@ -208,19 +212,22 @@ class ParamsPanel(QWidget):
                 row.restore.setToolTip("Stage the value this session started with")
                 row.restore.clicked.connect(lambda _checked=False, r=row: self._restore(r))
                 if spec.randomizable:
-                    # Second line: the structured editor, then the restore button.
+                    # Main line: checkbox, head, restore. The fields line sits
+                    # below, starting under the Current column.
                     dist_editor = DistributionEditor(spec)
                     dist_editor.edited.connect(lambda r=row: self._on_edited(r))
                     row.editor = dist_editor
-                    self._grid.addWidget(dist_editor, grid_row + 1, 0, 1, 4)
-                    self._grid.addWidget(row.restore, grid_row + 1, 4)
+                    self._grid.addWidget(dist_editor.checkbox, grid_row, 3)
+                    self._grid.addWidget(dist_editor.head, grid_row, 4)
+                    self._grid.addWidget(row.restore, grid_row, 5)
+                    self._grid.addWidget(dist_editor.fields_line, grid_row + 1, 1, 1, 6)
                 else:
                     line_editor = QLineEdit()
                     line_editor.textEdited.connect(lambda _text, r=row: self._on_edited(r))
                     row.editor = line_editor
-                    self._grid.addWidget(line_editor, grid_row, 3)
-                    self._grid.addWidget(row.restore, grid_row, 4)
-            grid_row += 2 if spec.randomizable else 1
+                    self._grid.addWidget(line_editor, grid_row, 4)
+                    self._grid.addWidget(row.restore, grid_row, 5)
+            grid_row += 2 if spec.randomizable and spec.editable else 1
             self._rows[name] = row
 
     # ------------------------------------------------------------------
@@ -279,6 +286,8 @@ class ParamsPanel(QWidget):
             state, text = "error", row.error
         elif row.changed:
             state, text = "staged", "not applied"
+            if row.name in pending:
+                text += f" (pending: {compact_value(pending[row.name])})"
         elif row.name in pending:
             state, text = "pending", f"pending: {compact_value(pending[row.name])}"
         else:
@@ -294,16 +303,22 @@ class ParamsPanel(QWidget):
             row.status.setToolTip(
                 f"{_PENDING_TOOLTIP}\n{format_value(pending[row.name])}"
             )
+        elif state == "staged" and row.name in pending:
+            row.status.setToolTip(_STAGED_TOOLTIP)
         else:
             row.status.setToolTip(text if state == "error" else "")
-        if row.editor is not None:
-            row.editor.setStyleSheet(
-                {
-                    "staged": _STAGED_EDITOR_STYLE,
-                    "pending": _PENDING_EDITOR_STYLE,
-                    "error": _ERROR_EDITOR_STYLE,
-                }.get(state, "")
-            )
+        style = {
+            "staged": _STAGED_EDITOR_STYLE,
+            "pending": _PENDING_EDITOR_STYLE,
+            "error": _ERROR_EDITOR_STYLE,
+        }.get(state, "")
+        if isinstance(row.editor, DistributionEditor):
+            row.editor.head.setStyleSheet(style)
+            row.editor.fields_line.setStyleSheet(style)
+            if state == "error":
+                row.editor.set_fields_open(True)
+        elif row.editor is not None:
+            row.editor.setStyleSheet(style)
 
     # ------------------------------------------------------------------
     # Slots
@@ -320,7 +335,10 @@ class ParamsPanel(QWidget):
     def _restore(self, row: _Row) -> None:
         if self._controller is None or row.editor is None:
             return
-        self._write_editor(row, self._controller.setup_params[row.name])
+        value = self._controller.setup_params[row.name]
+        self._write_editor(row, value)
+        if isinstance(row.editor, DistributionEditor) and isinstance(value, dict):
+            row.editor.set_fields_open(True)
         self._on_edited(row)
 
     def _on_revert(self) -> None:

@@ -162,6 +162,7 @@ class TestPrefill:
         assert all(e.text() == "" for e in editor._fields["uniform"].values())
         assert not editor._combo.isHidden()
         assert editor._number.isHidden()
+        assert not editor.fields_line.isHidden()
 
     def test_unchecking_randomize_starts_blank_number(
         self, editor: DistributionEditor,
@@ -180,7 +181,24 @@ class TestPrefill:
         assert editor._fields["uniform"]["low"].text() == ""  # stale text cleared
 
 
+class TestLabels:
+    def test_compact_labels_with_full_name_tooltips(self, editor: DistributionEditor) -> None:
+        labels = [editor._combo.itemText(i) for i in range(editor._combo.count())]
+        assert labels == ["Uniform", "Normal", "Exponential", "Choice"]
+        tips = [editor._combo.itemData(i, 3) for i in range(editor._combo.count())]
+        assert tips[1:3] == ["Truncated normal", "Truncated exponential"]
+
+
 class TestSignals:
+    def test_toggle_and_open_emit_nothing(self, editor: DistributionEditor) -> None:
+        seen: list[int] = []
+        editor.edited.connect(lambda: seen.append(1))
+        editor.set_value({"type": "uniform", "low": 0.3, "high": 0.7})
+        editor._toggle.click()
+        editor._toggle.click()
+        editor.set_fields_open(True)
+        assert seen == []
+
     def test_set_value_emits_nothing(self, editor: DistributionEditor) -> None:
         seen: list[int] = []
         editor.edited.connect(lambda: seen.append(1))

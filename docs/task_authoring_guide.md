@@ -302,7 +302,7 @@ See [ADR-021](adr/021-mid-session-parameter-editing.md) for the design.
 - The Parameters panel stages edits and submits them as one batch by calling `TaskController.request_param_updates()`. A value is a scalar or, for a randomizable parameter, a distribution spec, so a parameter can switch between constant and distributional.
 - The controller validates the whole batch when it is submitted: the name must be known, the parameter editable, and the value valid as a config value would be. If any entry fails, it raises `ParamUpdateError`, whose `errors` maps each failing parameter to a message, and queues nothing.
 - At most one value is pending per parameter. A new request replaces it, and a request equal to the current configured value withdraws it.
-- Pending values apply at the next trial start, which includes the first trial after Start Trials. Each changed parameter produces one `ParamUpdate` on the event bus and a row in `params.tsv`. Replaced or withdrawn requests leave no record.
+- Pending values apply at the next trial start, which includes the first trial after Start Trials. Each changed parameter produces one `ParamUpdate` on the event bus and, while recording, a row in `params.tsv`. Replaced or withdrawn requests leave no record.
 - Task code needs nothing special: read `self.params` as usual.
 
 ### Seed

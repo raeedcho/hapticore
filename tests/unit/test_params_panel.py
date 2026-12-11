@@ -172,10 +172,14 @@ class TestApply:
     def test_apply_submits_only_changed_rows_in_one_batch(
         self, panel: ParamsPanel, controller: TaskController,
     ) -> None:
-        _type(panel, "target_radius", "0.02")
         _type(panel, "reward_ms", "150")
         panel._on_apply()
-        assert controller.pending_params == {"target_radius": 0.02, "reward_ms": 150}
+        assert controller.pending_params == {"reward_ms": 150}
+        # reward_ms's editor is back at its configured value; resubmitting it
+        # would withdraw the pending value, so a second Apply must skip it.
+        _type(panel, "target_radius", "0.02")
+        panel._on_apply()
+        assert controller.pending_params == {"reward_ms": 150, "target_radius": 0.02}
 
     def test_controller_error_shown_on_row_and_nothing_queued(
         self, panel: ParamsPanel, controller: TaskController,

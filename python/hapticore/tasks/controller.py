@@ -16,6 +16,7 @@ import time
 from collections.abc import Mapping
 from typing import Any
 
+from pydantic import ValidationError
 from transitions import Machine
 
 from hapticore.core.distributions import (
@@ -23,6 +24,7 @@ from hapticore.core.distributions import (
     TruncatedExponential,
     TruncatedNormal,
     Uniform,
+    format_distribution_error,
     parse_distribution,
 )
 from hapticore.core.interfaces import (
@@ -210,8 +212,11 @@ class TaskController:
             )
         try:
             dist = parse_distribution(value)
-        except ValueError as exc:
-            raise ValueError(f"Parameter '{name}': invalid distribution: {exc}") from exc
+        except ValidationError as exc:
+            raise ValueError(
+                f"Parameter '{name}': invalid distribution: "
+                f"{format_distribution_error(exc)}"
+            ) from exc
         if isinstance(dist, Choice):
             values = [self._validate_single_param(name, v) for v in dist.values]
             dist = dist.model_copy(update={"values": values})

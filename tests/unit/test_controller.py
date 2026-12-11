@@ -12,7 +12,6 @@ import zmq
 
 from hapticore.core.messages import (
     TOPIC_EVENT,
-    TOPIC_PARAM,
     ParamUpdate,
     StateTransition,
     deserialize,
@@ -24,7 +23,7 @@ from hapticore.audio.mock import MockAudio
 from hapticore.haptic.mock import MockHapticInterface
 from hapticore.sync.mock import MockSync
 from hapticore.tasks.base import BaseTask, ParamSpec
-from hapticore.tasks.controller import TaskController
+from hapticore.tasks.controller import ParamUpdateError, TaskController
 from hapticore.tasks.trial_manager import TrialManager
 
 
@@ -677,283 +676,11 @@ class TestControllerTick:
             ctx.term()
 
 
-def _make_controller_with_param_sub(
-    task: BaseTask,
-    num_trials: int = 3,
-    poll_rate_hz: float = 1000.0,
-    params: dict[str, Any] | None = None,
-) -> tuple[
-    TaskController, MockHapticInterface, MockSync,
-    EventPublisher, TrialManager, zmq.Context,
-]:
-    """Like _make_controller, but wires up TOPIC_PARAM subscription."""
-    haptic = MockHapticInterface()
-    display = MockDisplay()
-    sync = MockSync()
-    audio = MockAudio()
-
-    ctx = zmq.Context()
-    address = make_ipc_address("test-param")
-    publisher = EventPublisher(ctx, address)
-
-    conditions = [{"target_id": i} for i in range(num_trials)]
-    trial_manager = TrialManager(
-        conditions=conditions,
-        block_size=num_trials,
-        num_blocks=1,
-        randomization="sequential",
-    )
-
-    controller = TaskController(
-        task=task,
-        haptic=haptic,
-        display=display,
-        sync=sync,
-        audio=audio,
-        event_publisher=publisher,
-        trial_manager=trial_manager,
-        params=params,
-        poll_rate_hz=poll_rate_hz,
-        zmq_context=ctx,
-        event_address=address,
-    )
-    return controller, haptic, sync, publisher, trial_manager, ctx
-
-
-class TestControllerParamUpdates:
-    def test_param_update_applied_at_trial_boundary(self) -> None:
-        """ParamUpdate on TOPIC_PARAM takes effect at the next trial start."""
-        task = TimerTestTask()
-        controller, _, _, pub, tm, ctx = _make_controller_with_param_sub(
-            task, num_trials=3,
-        )
-        try:
-            controller.setup()
-            assert controller.start_first_trial()
-            time.sleep(0.05)  # slow-joiner grace for SUB socket
-
-            # Param starts at default
-            assert task.params["hold_time"] == 0.5
-
-            # Publish a param update
-            update = ParamUpdate(
-                timestamp=time.monotonic(),
-                trial_number=0,
-                param="hold_time",
-                old_value=0.5,
-                new_value=0.3,
-            )
-            pub.publish(TOPIC_PARAM, serialize(update))
-            time.sleep(0.01)  # let ZMQ deliver
-
-            # Tick through current trial — param should NOT change yet
-            # (it's queued, not applied until next trial start)
-            controller.tick()
-            assert task.params["hold_time"] == 0.5
-
-            # Run until trial boundary (TimerTestTask auto-completes)
-            for _ in range(500):
-                if not controller.tick():
-                    break
-                time.sleep(0.001)
-                # Check if we've advanced past trial 0
-                if tm.current_trial > 0:
-                    break
-
-            # Now the param should be updated
-            assert task.params["hold_time"] == 0.3
-        finally:
-            controller.teardown()
-            pub.close()
-            ctx.term()
-
-    def test_param_update_unknown_param_ignored(self) -> None:
-        """ParamUpdate for an unknown param is logged and ignored."""
-        task = TimerTestTask()
-        controller, _, _, pub, tm, ctx = _make_controller_with_param_sub(
-            task, num_trials=2,
-        )
-        try:
-            controller.setup()
-            assert controller.start_first_trial()
-            time.sleep(0.05)  # slow-joiner grace
-
-            update = ParamUpdate(
-                timestamp=time.monotonic(),
-                trial_number=0,
-                param="nonexistent_param",
-                old_value=None,
-                new_value=42,
-            )
-            pub.publish(TOPIC_PARAM, serialize(update))
-            time.sleep(0.01)
-
-            # Tick through trial boundary — should not raise
-            for _ in range(500):
-                if not controller.tick():
-                    break
-                time.sleep(0.001)
-                if tm.current_trial > 0:
-                    break
-
-            # Original params unchanged
-            assert task.params["hold_time"] == 0.5
-            assert task.params["timeout"] == 2.0
-        finally:
-            controller.teardown()
-            pub.close()
-            ctx.term()
-
-    def test_param_update_without_sub_is_noop(self) -> None:
-        """Controller without param subscription ticks normally."""
-        task = TimerTestTask()
-        controller, _, _, pub, tm, ctx = _make_controller(task, num_trials=1)
-        try:
-            controller.setup()
-            assert controller.start_first_trial()
-            for _ in range(500):
-                if not controller.tick():
-                    break
-                time.sleep(0.001)
-            assert tm.is_complete
-        finally:
-            controller.teardown()
-            pub.close()
-            ctx.term()
-
-    def test_param_update_republished_on_topic_event(self) -> None:
-        """Applied ParamUpdate is re-published on TOPIC_EVENT."""
-        task = TimerTestTask()
-        controller, _, _, pub, tm, ctx = _make_controller_with_param_sub(
-            task, num_trials=2,
-        )
-        sub = EventSubscriber(
-            ctx,
-            pub._socket.getsockopt_string(zmq.LAST_ENDPOINT),
-            topics=[TOPIC_EVENT],
-        )
-        try:
-            controller.setup()
-            assert controller.start_first_trial()
-            time.sleep(0.05)  # slow-joiner grace
-
-            update = ParamUpdate(
-                timestamp=time.monotonic(),
-                trial_number=0,
-                param="hold_time",
-                old_value=0.5,
-                new_value=0.3,
-            )
-            pub.publish(TOPIC_PARAM, serialize(update))
-            time.sleep(0.01)
-
-            # Tick through to next trial
-            for _ in range(500):
-                if not controller.tick():
-                    break
-                time.sleep(0.001)
-                if tm.current_trial > 0:
-                    break
-
-            # Drain TOPIC_EVENT messages — one of them should be a ParamUpdate
-            found_param_update = False
-            for _ in range(50):
-                msg = sub.recv(timeout_ms=50)
-                if msg is None:
-                    break
-                _, payload = msg
-                try:
-                    deserialized = deserialize(payload, ParamUpdate)
-                except (TypeError, KeyError):
-                    continue  # Not a ParamUpdate — skip
-                if deserialized.param == "hold_time":
-                    found_param_update = True
-                    assert deserialized.new_value == 0.3
-                    break
-            assert found_param_update, "Expected a ParamUpdate on TOPIC_EVENT"
-        finally:
-            controller.teardown()
-            sub.close()
-            pub.close()
-            ctx.term()
-
-    def test_zmq_context_and_address_must_be_paired(self) -> None:
-        """Providing only one of zmq_context/event_address raises ValueError."""
-        task = SimpleTestTask()
-        haptic = MockHapticInterface()
-        display = MockDisplay()
-        sync = MockSync()
-        ctx = zmq.Context()
-        address = make_ipc_address("test")
-        publisher = EventPublisher(ctx, address)
-        tm = TrialManager(
-            conditions=[{"target_id": 0}],
-            block_size=1,
-            num_blocks=1,
-            randomization="sequential",
-        )
-        try:
-            with pytest.raises(ValueError, match="zmq_context and event_address"):
-                TaskController(
-                    task=task, haptic=haptic, display=display, sync=sync,
-                    audio=MockAudio(), event_publisher=publisher, trial_manager=tm,
-                    zmq_context=ctx,
-                    # event_address intentionally omitted
-                )
-        finally:
-            publisher.close()
-            ctx.term()
-
-    def test_param_update_invalid_value_ignored(self) -> None:
-        """ParamUpdate with an out-of-bounds value is ignored; param unchanged."""
-
-        class BoundedTask(TimerTestTask):
-            PARAMS = {
-                "hold_time": ParamSpec(type=float, default=0.5, unit="s", min=0.0, max=1.0),
-                "timeout": ParamSpec(type=float, default=2.0, unit="s"),
-            }
-
-        task = BoundedTask()
-        controller, _, _, pub, tm, ctx = _make_controller_with_param_sub(
-            task, num_trials=2,
-        )
-        try:
-            controller.setup()
-            assert controller.start_first_trial()
-            time.sleep(0.05)  # slow-joiner grace
-
-            # Publish an update with a value below the min.
-            # Use a deliberately stale old_value (99.0) to confirm the controller
-            # reads the actual current value from task.params, not the message field.
-            update = ParamUpdate(
-                timestamp=time.monotonic(),
-                trial_number=0,
-                param="hold_time",
-                old_value=99.0,  # intentionally wrong — controller should ignore this
-                new_value=-5.0,
-            )
-            pub.publish(TOPIC_PARAM, serialize(update))
-            time.sleep(0.01)
-
-            # Tick through trial boundary — invalid update should be silently ignored
-            for _ in range(500):
-                if not controller.tick():
-                    break
-                time.sleep(0.001)
-                if tm.current_trial > 0:
-                    break
-
-            # Param must be unchanged
-            assert task.params["hold_time"] == 0.5
-        finally:
-            controller.teardown()
-            pub.close()
-            ctx.term()
-
-
 class _NonFiniteTask(TimerTestTask):
     PARAMS = {
-        "bounded": ParamSpec(type=float, default=0.5, unit="s", min=0.0, max=1.0),
+        "bounded": ParamSpec(
+            type=float, default=0.5, unit="s", min=0.0, max=1.0, editable=True,
+        ),
         "free": ParamSpec(type=float, default=2.0, unit="s"),
     }
 
@@ -974,25 +701,18 @@ class TestControllerNonFiniteParams:
             pub.close()
             ctx.term()
 
-    def test_param_update_nan_ignored(self) -> None:
+    @pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+    def test_request_rejects_non_finite(self, bad: float) -> None:
         task = _NonFiniteTask()
-        controller, _, _, pub, _, ctx = _make_controller(task, num_trials=2)
+        controller, _ = _make_dist_controller(task, num_trials=2)
+        controller.setup()
         try:
-            controller.setup()
-            assert controller.start_first_trial()
-            for name in ("bounded", "free"):
-                controller._pending_param_updates.append(ParamUpdate(
-                    timestamp=time.monotonic(), trial_number=0, param=name,
-                    old_value=task.params[name], new_value=float("nan"),
-                ))
-            while controller.tick() and controller.trial_manager.current_trial < 1:
-                time.sleep(0.0005)
-            assert task.params["bounded"] == 0.5
-            assert task.params["free"] == 2.0
+            with pytest.raises(ParamUpdateError) as exc_info:
+                controller.request_param_updates({"bounded": bad})
+            assert set(exc_info.value.errors) == {"bounded"}
+            assert controller.pending_params == {}
         finally:
             controller.teardown()
-            pub.close()
-            ctx.term()
 
 
 # ---------------------------------------------------------------------------
@@ -1215,10 +935,7 @@ class TestControllerDistributions:
         try:
             assert controller.start_first_trial()
             assert task.params["hold_time"] == 0.4
-            controller._pending_param_updates.append(ParamUpdate(
-                timestamp=time.monotonic(), trial_number=0, param="hold_time",
-                old_value=0.4, new_value=_UNIFORM,
-            ))
+            controller.request_param_updates({"hold_time": _UNIFORM})
             # Not applied mid-trial.
             assert task.params["hold_time"] == 0.4
             while controller.tick() and controller.trial_manager.current_trial < 2:
@@ -1238,10 +955,7 @@ class TestControllerDistributions:
         controller.setup()
         try:
             assert controller.start_first_trial()
-            controller._pending_param_updates.append(ParamUpdate(
-                timestamp=time.monotonic(), trial_number=0, param="hold_time",
-                old_value=_UNIFORM, new_value=0.25,
-            ))
+            controller.request_param_updates({"hold_time": 0.25})
             while controller.tick() and controller.trial_manager.current_trial < 1:
                 time.sleep(0.0005)
         finally:
@@ -1261,20 +975,252 @@ class TestControllerDistributions:
             ("count", {"type": "choice", "values": [1.5, 2.5]}),  # floats on int
         ],
     )
-    def test_invalid_update_ignored(self, param: str, bad: dict[str, Any]) -> None:
+    def test_invalid_update_rejected(self, param: str, bad: dict[str, Any]) -> None:
         task = DistTestTask()
         controller, pub = _make_dist_controller(task, seed=9)
         controller.setup()
         try:
             assert controller.start_first_trial()
             before = controller.configured_params
-            controller._pending_param_updates.append(ParamUpdate(
-                timestamp=time.monotonic(), trial_number=0, param=param,
-                old_value=before[param], new_value=bad,
-            ))
+            with pytest.raises(ParamUpdateError) as exc_info:
+                controller.request_param_updates({param: bad})
+            assert set(exc_info.value.errors) == {param}
+            assert controller.pending_params == {}
             while controller.tick() and controller.trial_manager.current_trial < 1:
                 time.sleep(0.0005)
         finally:
             controller.teardown()
         assert controller.configured_params == before
         assert pub.param_updates() == []
+
+
+# ---------------------------------------------------------------------------
+# Mid-session parameter requests (ADR-021)
+# ---------------------------------------------------------------------------
+
+
+class EditTestTask(DistTestTask):
+    """Adds an editable constant, a fixed bounded one, and a string."""
+
+    PARAMS = {
+        **DistTestTask.PARAMS,
+        "radius": ParamSpec(
+            type=float, default=0.5, unit="m", min=0.0, max=1.0, editable=True,
+        ),
+        "label": ParamSpec(type=str, default="a"),
+    }
+
+
+def _edit_controller(
+    num_trials: int = 8, params: dict[str, Any] | None = None,
+) -> tuple[TaskController, EditTestTask, _StubPublisher]:
+    task = EditTestTask()
+    controller, pub = _make_dist_controller(
+        task, params, seed=1, num_trials=num_trials,
+    )
+    controller.setup()
+    return controller, task, pub
+
+
+def _tick_to_trial(controller: TaskController, trial: int) -> None:
+    while controller.trial_manager.current_trial < trial:
+        assert controller.tick()
+        time.sleep(0.0005)
+
+
+class TestParamSpecEditable:
+    def test_randomizable_implies_editable(self) -> None:
+        spec = ParamSpec(type=float, default=0.5, min=0.0, max=1.0, randomizable=True)
+        assert spec.editable
+
+    def test_editable_not_implied_by_default(self) -> None:
+        assert not ParamSpec(type=float, default=0.5, min=0.0, max=1.0).editable
+
+    @pytest.mark.parametrize("type_", [str, bool])
+    def test_rejects_non_numeric_types(self, type_: type) -> None:
+        with pytest.raises(ValueError, match="int or float"):
+            ParamSpec(type=type_, default=type_(), editable=True)
+
+    @pytest.mark.parametrize("bounds", [{}, {"min": 0.0}, {"max": 1.0}])
+    def test_requires_both_bounds(self, bounds: dict[str, float]) -> None:
+        with pytest.raises(ValueError, match="both min and max"):
+            ParamSpec(type=float, default=0.5, editable=True, **bounds)
+
+
+class TestRequestParamUpdates:
+    def test_invalid_entry_rejects_batch_and_queues_nothing(self) -> None:
+        controller, _, _ = _edit_controller()
+        try:
+            with pytest.raises(ParamUpdateError) as exc_info:
+                # The valid entry comes first so a partial queue would show.
+                controller.request_param_updates({"radius": 0.25, "hold_time": 99.0})
+            assert set(exc_info.value.errors) == {"hold_time"}
+            assert controller.pending_params == {}
+        finally:
+            controller.teardown()
+
+    def test_collects_one_error_per_failing_parameter(self) -> None:
+        controller, _, _ = _edit_controller()
+        try:
+            with pytest.raises(ParamUpdateError) as exc_info:
+                controller.request_param_updates(
+                    {"radius": 5.0, "hold_time": -1.0, "nope": 1, "timeout": 1.0},
+                )
+            assert set(exc_info.value.errors) == {"radius", "hold_time", "nope", "timeout"}
+            assert isinstance(exc_info.value, ValueError)
+        finally:
+            controller.teardown()
+
+    def test_unknown_parameter_rejected(self) -> None:
+        controller, _, _ = _edit_controller()
+        try:
+            with pytest.raises(ParamUpdateError, match="nope"):
+                controller.request_param_updates({"nope": 1.0})
+        finally:
+            controller.teardown()
+
+    @pytest.mark.parametrize("name", ["timeout", "label"])
+    def test_non_editable_parameter_rejected(self, name: str) -> None:
+        controller, _, _ = _edit_controller()
+        try:
+            with pytest.raises(ParamUpdateError, match="not editable"):
+                controller.request_param_updates({name: 1.0 if name == "timeout" else "b"})
+            assert controller.pending_params == {}
+        finally:
+            controller.teardown()
+
+    def test_wrong_type_reported_as_param_error(self) -> None:
+        controller, _, _ = _edit_controller()
+        try:
+            with pytest.raises(ParamUpdateError) as exc_info:
+                controller.request_param_updates({"radius": "big"})
+            assert "radius" in exc_info.value.errors
+        finally:
+            controller.teardown()
+
+    def test_distribution_on_non_randomizable_editable_rejected(self) -> None:
+        controller, _, _ = _edit_controller()
+        try:
+            with pytest.raises(ParamUpdateError, match="not randomizable"):
+                controller.request_param_updates({"radius": _UNIFORM})
+        finally:
+            controller.teardown()
+
+    def test_change_before_first_trial_is_in_effect_on_it(self) -> None:
+        controller, task, pub = _edit_controller()
+        try:
+            controller.request_param_updates({"radius": 0.25, "hold_time": _UNIFORM})
+            assert controller.pending_params == {"radius": 0.25, "hold_time": _UNIFORM}
+            assert controller.start_first_trial()
+            assert task.trial_start_reads[0]["radius"] == 0.25
+            assert 0.2 <= task.trial_start_reads[0]["hold_time"] <= 0.8
+            assert controller.pending_params == {}
+            assert {u["param"] for u in pub.param_updates()} == {"radius", "hold_time"}
+        finally:
+            controller.teardown()
+
+    def test_change_while_trials_stopped_is_in_effect_on_restart(self) -> None:
+        controller, task, _ = _edit_controller()
+        try:
+            assert controller.start_first_trial()
+            controller.trial_manager.request_stop(after="trial")
+            while controller.tick():
+                time.sleep(0.0005)
+            controller.request_param_updates({"radius": 0.25})
+            assert task.params["radius"] == 0.5  # not yet
+            controller.trial_manager.clear_stop_request()
+            assert controller.start_first_trial()
+            assert task.trial_start_reads[-1]["radius"] == 0.25
+        finally:
+            controller.teardown()
+
+    def test_applies_at_next_trial_not_mid_trial(self) -> None:
+        controller, task, pub = _edit_controller()
+        try:
+            assert controller.start_first_trial()
+            controller.request_param_updates({"radius": 0.25})
+            assert task.params["radius"] == 0.5
+            assert pub.param_updates() == []
+            _tick_to_trial(controller, 1)
+            assert task.trial_start_reads[1]["radius"] == 0.25
+            (applied,) = pub.param_updates()
+            assert applied["param"] == "radius"
+            assert applied["old_value"] == 0.5
+            assert applied["new_value"] == 0.25
+            assert applied["trial_number"] == 1
+        finally:
+            controller.teardown()
+
+    def test_two_requests_for_one_parameter_apply_once_with_original_old_value(
+        self,
+    ) -> None:
+        controller, _, pub = _edit_controller()
+        try:
+            assert controller.start_first_trial()
+            controller.request_param_updates({"radius": 0.25})
+            controller.request_param_updates({"radius": 0.75})
+            assert controller.pending_params == {"radius": 0.75}
+            _tick_to_trial(controller, 1)
+            (applied,) = pub.param_updates()
+            assert applied["old_value"] == 0.5
+            assert applied["new_value"] == 0.75
+        finally:
+            controller.teardown()
+
+    def test_requesting_current_value_withdraws_pending_change(self) -> None:
+        controller, task, pub = _edit_controller()
+        try:
+            assert controller.start_first_trial()
+            controller.request_param_updates({"radius": 0.25})
+            controller.request_param_updates({"radius": 0.5})
+            assert controller.pending_params == {}
+            _tick_to_trial(controller, 1)
+            assert pub.param_updates() == []
+            assert task.trial_start_reads[1]["radius"] == 0.5
+        finally:
+            controller.teardown()
+
+    def test_requesting_current_value_with_nothing_pending_is_noop(self) -> None:
+        controller, _, pub = _edit_controller()
+        try:
+            controller.request_param_updates({"radius": 0.5})
+            assert controller.pending_params == {}
+            assert controller.start_first_trial()
+            assert pub.param_updates() == []
+        finally:
+            controller.teardown()
+
+    def test_setup_params_stay_fixed_after_apply(self) -> None:
+        controller, _, _ = _edit_controller()
+        try:
+            before = controller.setup_params
+            controller.request_param_updates({"radius": 0.25})
+            assert controller.start_first_trial()
+            assert controller.configured_params["radius"] == 0.25
+            assert controller.setup_params == before
+            assert before["radius"] == 0.5
+        finally:
+            controller.teardown()
+
+    def test_pending_params_is_json_native_and_a_copy(self) -> None:
+        controller, _, _ = _edit_controller()
+        try:
+            controller.request_param_updates({"hold_time": _UNIFORM})
+            pending = controller.pending_params
+            assert pending == {"hold_time": _UNIFORM}
+            pending["hold_time"] = 1.0
+            assert controller.pending_params == {"hold_time": _UNIFORM}
+        finally:
+            controller.teardown()
+
+    def test_accepted_batch_applies_together_on_one_trial(self) -> None:
+        controller, task, pub = _edit_controller()
+        try:
+            assert controller.start_first_trial()
+            controller.request_param_updates({"radius": 0.25, "hold_time": 0.3})
+            _tick_to_trial(controller, 1)
+            assert task.trial_start_reads[1]["radius"] == 0.25
+            assert task.trial_start_reads[1]["hold_time"] == 0.3
+            assert {u["trial_number"] for u in pub.param_updates()} == {1}
+        finally:
+            controller.teardown()

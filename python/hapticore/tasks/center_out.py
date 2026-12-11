@@ -29,7 +29,8 @@ class CenterOutTask(BaseTask):
             description="Distance from center to target",
         ),
         "target_radius": ParamSpec(
-            type=float, default=0.015, unit="m",
+            type=float, default=0.015, unit="m", min=0.001, max=0.05,
+            editable=True,
             description="Radius of acceptance zone for targets",
         ),
         "hold_time": ParamSpec(
@@ -38,7 +39,8 @@ class CenterOutTask(BaseTask):
             description="Required hold duration at center and target",
         ),
         "reach_timeout": ParamSpec(
-            type=float, default=2.0, unit="s",
+            type=float, default=2.0, unit="s", min=0.0, max=30.0,
+            editable=True,
             description="Maximum time to reach the peripheral target",
         ),
         "iti_duration": ParamSpec(
@@ -47,7 +49,7 @@ class CenterOutTask(BaseTask):
             description="Inter-trial interval duration",
         ),
         "reward_ms": ParamSpec(
-            type=int, default=100, min=1, max=1000, unit="ms",
+            type=int, default=100, min=1, max=1000, unit="ms", editable=True,
             description="Reward solenoid pulse duration",
         ),
     }

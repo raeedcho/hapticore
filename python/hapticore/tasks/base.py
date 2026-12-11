@@ -33,6 +33,10 @@ class ParamSpec:
             per-trial distribution (ADR-018) instead of a scalar. Only ``int``
             or ``float`` parameters (``bool`` does not count) that declare both
             ``min`` and ``max`` may set it; anything else raises ``ValueError``.
+        editable: Whether the experimenter may change this parameter
+            mid-session from the Control Center (ADR-021). Same type and bounds
+            rule as ``randomizable``. ``randomizable=True`` implies
+            ``editable``, so code checks ``editable`` alone.
     """
 
     type: type
@@ -42,18 +46,23 @@ class ParamSpec:
     min: float | int | None = None
     max: float | int | None = None
     randomizable: bool = False
+    editable: bool = False
 
     def __post_init__(self) -> None:
-        if not self.randomizable:
+        if self.randomizable:
+            # Frozen dataclass: randomizable implies editable.
+            object.__setattr__(self, "editable", True)
+        if not self.editable:
             return
+        flag = "randomizable" if self.randomizable else "editable"
         if self.type not in (int, float):
             raise ValueError(
-                f"randomizable ParamSpec must have type int or float, "
+                f"{flag} ParamSpec must have type int or float, "
                 f"got {self.type.__name__}"
             )
         if self.min is None or self.max is None:
             raise ValueError(
-                "randomizable ParamSpec must declare both min and max"
+                f"{flag} ParamSpec must declare both min and max"
             )
 
 

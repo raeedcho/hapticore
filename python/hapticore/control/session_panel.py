@@ -129,8 +129,6 @@ class SessionPanel(QWidget):
                 trial_manager=session.trial_manager,
                 params=dict(config.task.params) if config.task.params else None,
                 poll_rate_hz=1000.0,
-                zmq_context=session.zmq_context,
-                event_address=session.event_pub_address,
                 param_rng=session.param_rng,
             )
             controller.setup()

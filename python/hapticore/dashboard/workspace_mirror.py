@@ -14,11 +14,13 @@ import os
 import signal
 import sys
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import zmq
 
 from hapticore.core.config import DashboardConfig, DisplayConfig, ZMQConfig
+from hapticore.core.log_setup import setup_child_logging
 from hapticore.core.messages import TOPIC_DISPLAY, TOPIC_STATE
 from hapticore.core.messaging import drain_sub_messages
 from hapticore.core.process_watchdog import start_parent_watchdog
@@ -54,8 +56,10 @@ class WorkspaceMirrorProcess(SpawnProcess):
         *,
         ready_event: multiprocessing.Event | None = None,  # type: ignore[type-arg]
         headless: bool = False,
+        log_dir: Path | None = None,
     ) -> None:
         super().__init__(name="WorkspaceMirrorProcess", daemon=True)
+        self._log_dir = log_dir
         self._dashboard_config = dashboard_config
         self._display_config = display_config
         self._zmq_config = zmq_config
@@ -70,6 +74,7 @@ class WorkspaceMirrorProcess(SpawnProcess):
     def run(self) -> None:
         """Entry point executed in the child process."""
         start_parent_watchdog(self._shutdown)
+        setup_child_logging("workspace_mirror", self._log_dir)
 
         # Disable pyglet's shadow window on Linux (same reason as DisplayProcess).
         if sys.platform == "linux":

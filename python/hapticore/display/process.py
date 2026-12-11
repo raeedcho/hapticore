@@ -14,12 +14,14 @@ import os
 import signal
 import sys
 import time
+from pathlib import Path
 from queue import Full
 from typing import TYPE_CHECKING, Any
 
 import zmq
 
 from hapticore.core.config import DisplayConfig, ZMQConfig
+from hapticore.core.log_setup import setup_child_logging
 from hapticore.core.messages import TOPIC_DISPLAY, TOPIC_EVENT, TOPIC_STATE, TrialEvent, serialize
 from hapticore.core.messaging import drain_sub_messages
 from hapticore.core.process_watchdog import start_parent_watchdog
@@ -49,8 +51,10 @@ class DisplayProcess(multiprocessing.Process):
         *,
         headless: bool = False,
         mouse_queue: multiprocessing.queues.Queue[tuple[float, float]] | None = None,
+        log_dir: Path | None = None,
     ) -> None:
         super().__init__(name="DisplayProcess", daemon=True)
+        self._log_dir = log_dir
         self._display_config = display_config
         self._zmq_config = zmq_config
         self._headless = headless
@@ -64,6 +68,7 @@ class DisplayProcess(multiprocessing.Process):
     def run(self) -> None:
         """Entry point executed in the child process."""
         start_parent_watchdog(self._shutdown)
+        setup_child_logging("display", self._log_dir)
 
         # Disable pyglet's shadow window on Linux. The shadow window is a
         # hidden 1x1 GL context probe created at import time. In Zaphod

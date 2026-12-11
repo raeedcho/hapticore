@@ -18,6 +18,7 @@ import logging
 import multiprocessing
 import signal
 import time
+from pathlib import Path
 from types import ModuleType
 from typing import Any
 
@@ -25,6 +26,7 @@ import msgpack
 import zmq
 
 from hapticore.core.config import SyncConfig, ZMQConfig
+from hapticore.core.log_setup import setup_child_logging
 from hapticore.core.messages import TOPIC_EVENT, TOPIC_SESSION, TOPIC_SYNC
 from hapticore.core.process_watchdog import start_parent_watchdog
 
@@ -52,8 +54,10 @@ class SyncProcess(multiprocessing.Process):
         *,
         serial_module: ModuleType | None = None,
         ready_event: multiprocessing.Event | None = None,
+        log_dir: Path | None = None,
     ) -> None:
         super().__init__(name="SyncProcess", daemon=True)
+        self._log_dir = log_dir
         if sync_config.backend != "teensy":
             raise ValueError(
                 f"SyncProcess requires sync_config.backend='teensy', "
@@ -77,6 +81,7 @@ class SyncProcess(multiprocessing.Process):
     def run(self) -> None:
         """Entry point executed in the child process."""
         start_parent_watchdog(self._shutdown)
+        setup_child_logging("sync", self._log_dir)
 
         from hapticore.sync import protocol
         from hapticore.sync.teensy_serial import TeensySerialClient

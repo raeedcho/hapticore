@@ -518,7 +518,7 @@ class TaskController:
             event_code=0,
         )
         self.event_publisher.publish(TOPIC_EVENT, serialize(transition))
-        logger.info(
+        logger.debug(
             "State: %s -> %s (trigger=%s, trial=%d)",
             transition.previous_state,
             transition.new_state,

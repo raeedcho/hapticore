@@ -11,11 +11,13 @@ import logging
 import multiprocessing
 import multiprocessing.synchronize
 import signal
+from pathlib import Path
 from typing import Any
 
 import zmq
 
 from hapticore.core.config import DashboardConfig, ZMQConfig
+from hapticore.core.log_setup import setup_child_logging
 from hapticore.core.messages import TOPIC_EVENT
 from hapticore.core.messaging import drain_sub_messages
 from hapticore.core.process_watchdog import start_parent_watchdog
@@ -144,8 +146,10 @@ class StatusDashboardProcess(SpawnProcess):
         num_conditions: int,
         *,
         ready_event: multiprocessing.Event | None = None,  # type: ignore[type-arg]
+        log_dir: Path | None = None,
     ) -> None:
         super().__init__(name="StatusDashboardProcess", daemon=True)
+        self._log_dir = log_dir
         self._dashboard_config = dashboard_config
         self._zmq_config = zmq_config
         self._task_states = list(task_states)
@@ -172,6 +176,7 @@ class StatusDashboardProcess(SpawnProcess):
         message polling via a QTimer.
         """
         start_parent_watchdog(self._shutdown)
+        setup_child_logging("status_dashboard", self._log_dir)
 
         from PyQt6 import QtCore, QtGui, QtWidgets  # noqa: PLC0415
 

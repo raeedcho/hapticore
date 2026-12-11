@@ -17,6 +17,7 @@ import logging
 import multiprocessing
 import signal
 import time
+from pathlib import Path
 from types import ModuleType
 from typing import Any
 
@@ -24,6 +25,7 @@ import msgpack
 import zmq
 
 from hapticore.core.config import RippleRecordingConfig, ZMQConfig
+from hapticore.core.log_setup import setup_child_logging
 from hapticore.core.messages import TOPIC_SESSION
 from hapticore.core.process_watchdog import start_parent_watchdog
 from hapticore.recording.xipppy_client import XipppyClient
@@ -56,8 +58,10 @@ class RippleProcess(multiprocessing.Process):
         *,
         xipppy_module: ModuleType | None = None,
         ready_event: multiprocessing.Event | None = None,
+        log_dir: Path | None = None,
     ) -> None:
         super().__init__(name="RippleProcess", daemon=True)
+        self._log_dir = log_dir
         if recording_config is None:
             raise ValueError("recording_config must be a RippleRecordingConfig instance, got None")
         self._config = recording_config
@@ -73,6 +77,7 @@ class RippleProcess(multiprocessing.Process):
     def run(self) -> None:
         """Entry point in child process."""
         start_parent_watchdog(self._shutdown)
+        setup_child_logging("ripple", self._log_dir)
 
         signal.signal(signal.SIGINT, signal.SIG_IGN)
 

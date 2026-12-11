@@ -14,6 +14,7 @@ import multiprocessing
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 
 from hapticore.core.config import SyncConfig, ZMQConfig
 from hapticore.core.interfaces import SyncInterface
@@ -49,6 +50,7 @@ def make_sync_interface(
     zmq_cfg: ZMQConfig,
     *,
     publisher: EventPublisher,
+    log_dir: Path | None = None,
 ) -> Iterator[SyncInterface]:
     """Construct a SyncInterface from a resolved SyncConfig.
 
@@ -61,6 +63,7 @@ def make_sync_interface(
         zmq_cfg: ZMQ address configuration.
         publisher: Shared ``EventPublisher`` used by ``TeensySync``
             to publish commands for ``SyncProcess``.
+        log_dir: Directory for ``sync.log``; ``None`` logs to stderr only.
 
     Raises:
         ValueError: If ``cfg.backend`` is not a supported value.
@@ -78,7 +81,7 @@ def make_sync_interface(
 
         ready_event = multiprocessing.Event()
         proc = SyncProcess(
-            cfg, zmq_cfg, ready_event=ready_event,
+            cfg, zmq_cfg, ready_event=ready_event, log_dir=log_dir,
         )
         proc_started = False
         try:

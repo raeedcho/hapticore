@@ -593,8 +593,9 @@ class SessionManager:
         # Record segment metadata for the session receipt
         self._segments.append(seg.to_metadata(end_utc, end_trial))
 
-        # Stop DataLoggerProcess so files are flushed and closed
-        self._stop_data_logger()
+        # Wait for DataLoggerProcess to exit after stop_recording so its
+        # queued messages are written; shutdown is the fallback.
+        self._stop_data_logger(wait_for_stop=True)
 
         logger.info("Recording stopped: segment=%s", seg.label)
         self._current_segment = None
@@ -938,13 +939,21 @@ class SessionManager:
             "DataLoggerProcess ready for segment (pid=%d)", proc.pid,
         )
 
-    def _stop_data_logger(self) -> None:
-        """Shut down DataLoggerProcess with the standard shutdown sequence."""
+    def _stop_data_logger(self, *, wait_for_stop: bool = False) -> None:
+        """Shut down DataLoggerProcess with the standard shutdown sequence.
+
+        With ``wait_for_stop=True``, first wait for the logger to exit on
+        its own after handling ``stop_recording``; only if it is still
+        alive request shutdown, then terminate.
+        """
         if self._data_logger_proc is None or not self._data_logger_started:
             return
         proc = self._data_logger_proc
-        proc.request_shutdown()
-        proc.join(timeout=_DATA_LOGGER_SHUTDOWN_TIMEOUT_S)
+        if wait_for_stop:
+            proc.join(timeout=_DATA_LOGGER_SHUTDOWN_TIMEOUT_S)
+        if proc.is_alive():
+            proc.request_shutdown()
+            proc.join(timeout=_DATA_LOGGER_SHUTDOWN_TIMEOUT_S)
         if proc.is_alive():
             proc.terminate()
             proc.join(timeout=_DATA_LOGGER_TERMINATE_JOIN_TIMEOUT_S)

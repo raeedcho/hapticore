@@ -50,10 +50,17 @@ class DataLoggerProcess(multiprocessing.Process):
     Lifecycle: one logger process serves one recording segment.
     ``SessionManager.start_recording()`` starts it; it opens all its
     files and writes their headers in ``run()`` before setting
-    ``ready_event``, and records from then until ``stop_recording`` or
-    shutdown. If the files can't be opened the process exits before
-    signaling ready. There is no ``start_recording`` handling: a process
-    started for one segment has nothing to start.
+    ``ready_event``, and records from then until ``stop_recording``.
+    On ``stop_recording`` it closes its files, writes the sidecar, logs
+    that it stopped, and exits its loop, so everything published before
+    the stop message is written. Shutdown (``request_shutdown()``) is
+    the fallback for a stop message that never arrives. If the files
+    can't be opened the process exits before signaling ready.
+    ``subscribed_event`` (optional) is set once, on the first
+    ``logger_handshake`` session message, which tells the manager both
+    subscriptions are live; handshakes are otherwise ignored. There is
+    no ``start_recording`` handling: a process started for one segment
+    has nothing to start.
 
     Flushing: the three TSV files are line-buffered, so each row reaches
     the OS as soon as it is written and a crash of a hapticore process
@@ -87,6 +94,7 @@ class DataLoggerProcess(multiprocessing.Process):
         zmq_config: ZMQConfig,
         *,
         ready_event: multiprocessing.Event | None = None,  # type: ignore[type-arg]
+        subscribed_event: multiprocessing.Event | None = None,  # type: ignore[type-arg]
         log_dir: Path | None = None,
     ) -> None:
         super().__init__(name="DataLoggerProcess", daemon=True)
@@ -95,6 +103,7 @@ class DataLoggerProcess(multiprocessing.Process):
         self._session_id = session_id
         self._zmq_config = zmq_config
         self._ready_event = ready_event
+        self._subscribed_event = subscribed_event
         self._shutdown: multiprocessing.Event = multiprocessing.Event()  # type: ignore[type-arg]
 
     def request_shutdown(self) -> None:
@@ -156,6 +165,7 @@ class DataLoggerProcess(multiprocessing.Process):
             self._ready_event.set()
 
         recording = True
+        handshake_seen = False
         haptic_sample_count = 0
         last_error_log_time = 0.0
 
@@ -171,6 +181,18 @@ class DataLoggerProcess(multiprocessing.Process):
 
                     if msg_type == "SessionControl":
                         action = msg.get("action")
+                        if action == "logger_handshake":
+                            # TOPIC_SESSION is subscribed last, so receiving
+                            # it proves both subscriptions are live. An
+                            # earlier TOPIC_EVENT message proves only the
+                            # first.
+                            if (
+                                self._subscribed_event is not None
+                                and not handshake_seen
+                            ):
+                                self._subscribed_event.set()
+                                handshake_seen = True
+                            continue
                         if action == "stop_recording" and recording:
                             self._close_all(
                                 events_file, haptic_file,
@@ -188,6 +210,9 @@ class DataLoggerProcess(multiprocessing.Process):
                                 "DataLogger: recording stopped "
                                 "(%d haptic samples)", haptic_sample_count,
                             )
+                            # Everything published before stop_recording
+                            # has been handled (single ordered publisher).
+                            break
 
                     elif recording and events_file is not None:
                         try:

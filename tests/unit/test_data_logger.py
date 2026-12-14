@@ -349,10 +349,13 @@ class TestSessionManagerDataLoggerIntegration:
         def make_and_capture(*args: Any, **kwargs: Any) -> MagicMock:
             captured.update(kwargs)
             ready = kwargs.get("ready_event")
+            subscribed = kwargs.get("subscribed_event")
 
             def start_and_set_ready() -> None:
                 if ready is not None:
                     ready.set()
+                if subscribed is not None:
+                    subscribed.set()
 
             fake_proc.start.side_effect = start_and_set_ready
             return fake_proc
@@ -459,7 +462,9 @@ class TestSessionManagerDataLoggerIntegration:
         assert rec["data_logger_complete"] is None
         assert rec["data_logger_exit_code"] is None
 
-    def test_data_logger_shutdown_on_stop(self, tmp_path: Path) -> None:
+    def test_logger_that_exits_on_its_own_gets_join_not_shutdown(
+        self, tmp_path: Path,
+    ) -> None:
         from hapticore.session import SessionManager
 
         config = self._minimal_config(tmp_path, data_logging_enabled=True)
@@ -473,10 +478,39 @@ class TestSessionManagerDataLoggerIntegration:
             mgr = SessionManager(config)
             mgr.start()
             mgr.start_recording()
+            fake_proc.is_alive.return_value = False
+            mgr.stop_recording()
+            mgr.stop()
+
+        fake_proc.join.assert_called()
+        fake_proc.request_shutdown.assert_not_called()
+        fake_proc.terminate.assert_not_called()
+
+    def test_logger_that_stays_alive_gets_shutdown_then_terminate(
+        self, tmp_path: Path,
+    ) -> None:
+        from hapticore.session import SessionManager
+
+        config = self._minimal_config(tmp_path, data_logging_enabled=True)
+        fake_proc, make_and_capture = self._make_ready_proc_mock()
+        fake_proc.is_alive.return_value = True
+        calls: list[str] = []
+        fake_proc.request_shutdown.side_effect = lambda: calls.append("shutdown")
+        fake_proc.terminate.side_effect = lambda: calls.append("terminate")
+
+        with patch(
+            "hapticore.session.manager.DataLoggerProcess",
+            side_effect=make_and_capture,
+        ):
+            mgr = SessionManager(config)
+            mgr.start()
+            mgr.start_recording()
+            mgr.stop_recording()
             mgr.stop()
 
         fake_proc.request_shutdown.assert_called_once()
-        fake_proc.join.assert_called()
+        fake_proc.terminate.assert_called_once()
+        assert calls == ["shutdown", "terminate"]
 
     def test_data_logger_receives_session_dir(self, tmp_path: Path) -> None:
         from hapticore.session import SessionManager
@@ -489,10 +523,13 @@ class TestSessionManagerDataLoggerIntegration:
         def capture(*args: Any, **kwargs: Any) -> MagicMock:
             captured_kwargs.update(kwargs)
             ready = kwargs.get("ready_event")
+            subscribed = kwargs.get("subscribed_event")
 
             def start_and_set() -> None:
                 if ready is not None:
                     ready.set()
+                if subscribed is not None:
+                    subscribed.set()
 
             fake_proc.start.side_effect = start_and_set
             return fake_proc
@@ -524,10 +561,13 @@ class TestSessionManagerDataLoggerIntegration:
         def capture(*args: Any, **kwargs: Any) -> MagicMock:
             captured_kwargs.update(kwargs)
             ready = kwargs.get("ready_event")
+            subscribed = kwargs.get("subscribed_event")
 
             def start_and_set() -> None:
                 if ready is not None:
                     ready.set()
+                if subscribed is not None:
+                    subscribed.set()
 
             fake_proc.start.side_effect = start_and_set
             return fake_proc
@@ -990,6 +1030,57 @@ def _wait_for(cond: Any, what: str, republish: Any = None, timeout: float = 15.0
         time.sleep(0.02)
 
 
+class TestLoggerSubscribedEvent:
+    def test_set_only_by_logger_handshake(self, tmp_path: Path) -> None:
+        import multiprocessing
+
+        from hapticore.core.messages import (
+            TOPIC_EVENT,
+            TOPIC_SESSION,
+            ParamUpdate,
+            SessionControl,
+            serialize,
+        )
+
+        (tmp_path / "behavior").mkdir()
+        proc, ready, ctx, pub, zmq_config = _make_real_logger(tmp_path, "subscribed")
+        subscribed = multiprocessing.Event()
+        proc = DataLoggerProcess(
+            tmp_path, "s", zmq_config, ready_event=ready, subscribed_event=subscribed,
+        )
+        params_path = tmp_path / "behavior" / "s_params.tsv"
+        hello = ParamUpdate(
+            timestamp=0.5, trial_number=-1, param="hello",
+            old_value=0, new_value=1,
+        )
+        handshake = serialize(
+            SessionControl(timestamp=0.0, action="logger_handshake", params={}),
+        )
+        try:
+            proc.start()
+            assert ready.wait(10.0)
+            # Ready alone must not set it, and neither may an event message.
+            assert not subscribed.is_set()
+            _wait_for(
+                lambda: "hello" in params_path.read_text(),
+                "event message to be logged",
+                lambda: pub.publish(TOPIC_EVENT, serialize(hello)),
+            )
+            assert not subscribed.is_set()
+            _wait_for(
+                subscribed.is_set,
+                "subscribed_event after handshake",
+                lambda: pub.publish(TOPIC_SESSION, handshake),
+            )
+        finally:
+            proc.request_shutdown()
+            proc.join(5.0)
+            if proc.is_alive():
+                proc.terminate()
+            pub.close()
+            ctx.term()
+
+
 class TestLoggerStartup:
     def test_files_exist_with_headers_when_ready(self, tmp_path: Path) -> None:
         (tmp_path / "behavior").mkdir()
@@ -1148,3 +1239,93 @@ class TestOrphanedLogger:
                     os.kill(logger_pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
+
+
+class TestStopRecordingWaitsForLogger:
+    """stop_recording() lets a real logger exit on its own after the stop message."""
+
+    @staticmethod
+    def _config(tmp_path: Path) -> ExperimentConfig:
+        return TestSessionManagerDataLoggerIntegration()._minimal_config(
+            tmp_path, data_logging_enabled=True,
+        )
+
+    def test_clean_stop_writes_every_event_without_forced_shutdown(
+        self, tmp_path: Path,
+    ) -> None:
+        from hapticore.core.messages import TOPIC_EVENT, StateTransition, serialize
+        from hapticore.session import SessionManager
+
+        n_events = 200
+        with patch.object(
+            DataLoggerProcess, "request_shutdown", autospec=True,
+            side_effect=DataLoggerProcess.request_shutdown,
+        ) as spy:
+            with SessionManager(self._config(tmp_path)) as mgr:
+                mgr.start_recording()
+                seg_dir = mgr.current_segment_dir
+                assert seg_dir is not None
+                for i in range(n_events):
+                    mgr.publisher.publish(
+                        TOPIC_EVENT,
+                        serialize(StateTransition(
+                            timestamp=float(i), previous_state="a",
+                            new_state="b", trigger="t", trial_number=0,
+                            event_code=1,
+                        )),
+                    )
+                mgr.stop_recording()
+                session_dir = mgr.session_dir
+            spy.assert_not_called()
+
+        assert session_dir is not None
+        events = next((seg_dir / "behavior").glob("*_events.tsv")).read_text()
+        assert len(events.splitlines()) - 1 == n_events
+        log = (session_dir / "logs" / "data_logger.log").read_text()
+        assert "recording stopped" in log
+
+    def test_missing_stop_message_falls_back_to_shutdown(self, tmp_path: Path) -> None:
+        from hapticore.session import SessionManager
+        from hapticore.session import manager as manager_mod
+
+        real_publish = SessionManager._publish_session
+
+        def drop_stop(self: Any, action: str, params: Any = None) -> None:
+            if action != "stop_recording":
+                real_publish(self, action, params)
+
+        with (
+            patch.object(manager_mod, "_DATA_LOGGER_SHUTDOWN_TIMEOUT_S", 0.3),
+            patch.object(SessionManager, "_publish_session", drop_stop),
+            patch.object(
+                DataLoggerProcess, "request_shutdown", autospec=True,
+                side_effect=DataLoggerProcess.request_shutdown,
+            ) as spy,
+        ):
+            with SessionManager(self._config(tmp_path)) as mgr:
+                mgr.start_recording()
+                seg_dir = mgr.current_segment_dir
+                assert seg_dir is not None
+                proc = mgr._data_logger_proc
+                assert proc is not None
+                mgr.stop_recording()
+                assert spy.call_count >= 1
+                assert not proc.is_alive()
+        assert next((seg_dir / "behavior").glob("*_haptic.json")).exists()
+
+    def test_immediate_stop_after_start_is_not_dropped(self, tmp_path: Path) -> None:
+        from hapticore.session import SessionManager
+
+        with patch.object(
+            DataLoggerProcess, "request_shutdown", autospec=True,
+            side_effect=DataLoggerProcess.request_shutdown,
+        ) as spy:
+            with SessionManager(self._config(tmp_path)) as mgr:
+                mgr.start_recording()
+                mgr.stop_recording()
+                session_dir = mgr.session_dir
+            spy.assert_not_called()
+
+        assert session_dir is not None
+        log = (session_dir / "logs" / "data_logger.log").read_text()
+        assert "recording stopped" in log

@@ -35,6 +35,10 @@ _OUTCOME_COLORS: dict[str, str] = {
     "spill": "#F44336",
     "failure": "#F44336",
     "timeout": "#FF9800",
+    "catch_success": "#4CAF50",
+    "reach_timeout": "#FF9800",
+    "broke_delay": "#F44336",
+    "broke_target_hold": "#F44336",
     "abort": "#FF9800",
 }
 _OUTCOME_COLOR_FALLBACK = "#FFEB3B"  # yellow for unknown outcomes
@@ -44,9 +48,10 @@ def outcome_color(outcome: str) -> str:
     """Map an outcome string to a hex color string.
 
     Known outcomes:
-    - ``"success"`` → green (#4CAF50)
-    - ``"spill"`` / ``"failure"`` → red (#F44336)
-    - ``"timeout"`` / ``"abort"`` → orange (#FF9800)
+    - ``"success"`` / ``"catch_success"`` → green (#4CAF50)
+    - ``"spill"`` / ``"failure"`` / ``"broke_delay"`` / ``"broke_target_hold"``
+      → red (#F44336)
+    - ``"timeout"`` / ``"abort"`` / ``"reach_timeout"`` → orange (#FF9800)
     - anything else → yellow (#FFEB3B)
     """
     return _OUTCOME_COLORS.get(outcome, _OUTCOME_COLOR_FALLBACK)

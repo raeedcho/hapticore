@@ -38,10 +38,11 @@ sync:
 task:  # required
   task_class: "hapticore.tasks.center_out.CenterOutTask"  # required
   params:
-    num_targets: 8
-    target_distance: 0.08
-    target_radius: 0.010
-    hold_time: 0.5
+    center_radius: 0.012
+    target_radius: 0.012
+    center_hold_duration: 0.5
+    delay_duration: 0.5
+    target_hold_duration: 0.5
     reach_timeout: 2.0
     iti_duration: 1.0
   conditions:

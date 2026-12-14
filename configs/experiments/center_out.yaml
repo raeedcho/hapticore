@@ -1,17 +1,31 @@
-# Center-out reaching task configuration
+# Delayed center-out reaching task configuration
 # Contains task-specific settings: task class, parameters, conditions, trial structure
+#
+# Sources:
+# - The three hold durations are truncated exponentials whose realized means
+#   (380, 580 and 400 ms) match Smoulder et al. 2024 (Neuron,
+#   doi:10.1016/j.neuron.2024.08.012), Table S1, averaged across its three
+#   animals. Each `scale` was solved for its `low` and `high`.
+# - The radii, reach timeout, ITI, error timeout and catch rate follow
+#   Marino et al. 2025 (Neuron, doi:10.1016/j.neuron.2025.07.030), monkey E.
 
 experiment_name: "center_out_reaching"
 
 task:
   task_class: "hapticore.tasks.center_out.CenterOutTask"
   params:
-    num_targets: 8
-    target_distance: 0.08
-    target_radius: 0.010
-    hold_time: 0.5
-    reach_timeout: 2.0
-    iti_duration: 1.0
+    center_radius: 0.012
+    target_radius: 0.012
+    center_hold_duration: {type: truncated_exponential, scale: 0.193, low: 0.2, high: 1.0}
+    delay_duration: {type: truncated_exponential, scale: 0.303, low: 0.3, high: 1.5}
+    reach_timeout: 1.5
+    target_hold_duration: {type: truncated_exponential, scale: 0.213, low: 0.2, high: 1.1}
+    catch_trial: {type: choice, values: [0, 1], weights: [0.975, 0.025]}
+    iti_duration: 0.3
+    error_timeout: 0.65
+    channel_stiffness: 800.0
+    channel_damping: 15.0
+    reward_ms: 100
   conditions:
     - target_id: 0
       target_position: [0.08, 0.0]

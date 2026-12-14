@@ -221,7 +221,7 @@ Offline alignment extracts sync edges from each system (emitted by the Teensy sy
 {recording.save_dir}/sub-{subject}/ses-{YYYYMMDD}_{NNN}/
 ├── session_receipt.json      # timing, config snapshot, segment list, trial summary; parameter changes are in each segment's *_params.tsv
 ├── notes.tsv                 # experimenter notes (timestamp_s, time_utc, trial_number, segment, text), written by SessionManager
-├── logs/                     # one file per process: main.log, display.log, sync.log, ripple.log, data_logger.log, status_dashboard.log, workspace_mirror.log
+├── logs/                     # one file per process: main.log, display.log, sync.log, ripple.log, data_logger.log, status_dashboard.log, workspace_mirror.log, haptic_server.log
 └── {segment}/                # seg-001, seg-002, … or a custom label
     ├── segment_receipt.json  # config snapshot, trial summary, and recording settings for this segment
     ├── behavior/

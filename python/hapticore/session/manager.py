@@ -282,6 +282,7 @@ class SessionManager:
                 make_haptic_interface(
                     self._config.haptic, self._zmq_config,
                     context=self._ctx, mouse_queue=self._mouse_queue,
+                    log_dir=self._session_dir / "logs",
                 )
             )
             self._display = self._exit_stack.enter_context(

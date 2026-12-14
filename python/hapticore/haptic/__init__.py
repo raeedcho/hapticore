@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import datetime
 import logging
 import multiprocessing.queues
 import os
 import subprocess
+import sys
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 import zmq
 
@@ -76,13 +78,69 @@ def _resolve_server_binary(cfg: DhdConfig) -> Path:
     )
 
 
+_LOG_TAIL_LINES = 20
+
+
+def _log_tail(log_path: Path | None) -> str:
+    """Return a message fragment with the log path and its last lines."""
+    if log_path is None:
+        return "The server's output was not captured (it went to the terminal)."
+    try:
+        lines = log_path.read_text(errors="replace").splitlines()[-_LOG_TAIL_LINES:]
+    except OSError as exc:
+        return f"Server log: {log_path} (unreadable: {exc})."
+    tail = "\n".join(lines) if lines else "(empty)"
+    return f"Server log: {log_path}\nLast {_LOG_TAIL_LINES} lines:\n{tail}"
+
+
+def _open_server_log(log_dir: Path | None, args: list[str]) -> IO[bytes] | None:
+    """Open ``haptic_server.log`` (append) and write the header line.
+
+    Returns None when there is no log directory or the file can't be opened;
+    in that case the server inherits stdout/stderr. Logging never stops a
+    session.
+    """
+    if log_dir is None:
+        return None
+    path = log_dir / "haptic_server.log"
+    try:
+        log_dir.mkdir(parents=True, exist_ok=True)
+        f = open(path, "ab")  # noqa: SIM115 - closed by the caller after Popen
+    except OSError as exc:
+        print(
+            f"WARNING: could not open {path} ({exc}); haptic_server output "
+            "will go to the terminal.",
+            file=sys.stderr,
+        )
+        return None
+    try:
+        utc = datetime.datetime.now(datetime.UTC)
+        stamp = utc.strftime("%Y-%m-%dT%H:%M:%S.") + f"{utc.microsecond // 1000:03d}Z"
+        header = f"{stamp} {time.monotonic():.6f} Spawning haptic_server: {' '.join(args)}\n"
+        f.write(header.encode())
+        f.flush()
+    except OSError as exc:
+        f.close()
+        print(
+            f"WARNING: could not write to {path} ({exc}); haptic_server output "
+            "will go to the terminal.",
+            file=sys.stderr,
+        )
+        return None
+    return f
+
+
 def _spawn_haptic_server(
-    cfg: DhdConfig, zmq_cfg: ZMQConfig,
+    cfg: DhdConfig, zmq_cfg: ZMQConfig, *, log_dir: Path | None = None,
 ) -> subprocess.Popen[bytes]:
     """Spawn the haptic_server binary with addresses and rig parameters
     matching the resolved config.
 
-    Inherits stdout/stderr so the user sees calibration progress directly.
+    With ``log_dir``, the server's stdout and stderr are appended to
+    ``{log_dir}/haptic_server.log`` (the server writes straight to the file;
+    no pipe or reader thread). Without it, or if the file can't be opened,
+    the server inherits stdout/stderr.
+
     Uses start_new_session=True so Ctrl+C in the parent's terminal doesn't
     reach the spawned server. Passes --die-with-parent so the C++ server
     sets PR_SET_PDEATHSIG on Linux (handles the case where Python crashes
@@ -114,16 +172,43 @@ def _spawn_haptic_server(
     if not cfg.gravity_compensation:
         args.append("--no-gravity-comp")
 
+    if cfg.auto_calibrate:
+        logger.warning(
+            "Starting haptic_server with auto-calibration: an uncalibrated "
+            "delta.3 will move to calibrate; keep hands clear."
+        )
     logger.info("Spawning haptic_server: %s", " ".join(args))
-    return subprocess.Popen(args, start_new_session=True)
+    log_file = _open_server_log(log_dir, args)
+    if log_file is None:
+        return subprocess.Popen(args, start_new_session=True)
+    try:
+        return subprocess.Popen(
+            args,
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+    finally:
+        log_file.close()
 
 
 def _wait_for_server_ready(
-    state_address: str, *, timeout_s: float,
+    state_address: str,
+    *,
+    timeout_s: float,
+    proc: subprocess.Popen[bytes] | None = None,
+    log_path: Path | None = None,
 ) -> None:
-    """Poll the probe until it succeeds or the deadline passes."""
+    """Poll the probe until it succeeds, the process exits, or time runs out."""
     deadline = time.monotonic() + timeout_s
     while True:
+        if proc is not None:
+            code = proc.poll()
+            if code is not None:
+                raise RuntimeError(
+                    f"Haptic server exited with code {code} before becoming "
+                    f"ready.\n{_log_tail(log_path)}"
+                )
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             break
@@ -135,8 +220,8 @@ def _wait_for_server_ready(
     raise RuntimeError(
         f"Haptic server did not become ready within {timeout_s} s. "
         "Possible causes: calibration is taking longer than expected, "
-        "the binary crashed at startup (check stderr), or a stale IPC "
-        "socket file is preventing bind. Check the server's stdout."
+        "the binary crashed at startup, or a stale IPC socket file is "
+        f"preventing bind.\n{_log_tail(log_path)}"
     )
 
 
@@ -164,6 +249,7 @@ def make_haptic_interface(
     *,
     context: zmq.Context[Any] | None = None,
     mouse_queue: multiprocessing.queues.Queue[tuple[float, float]] | None = None,
+    log_dir: Path | None = None,
 ) -> Iterator[HapticInterface]:
     """Construct a HapticInterface from a resolved HapticConfig.
 
@@ -184,6 +270,9 @@ def make_haptic_interface(
             alongside ``backend="dhd"`` and ``dhd.mouse_input=True``, a
             ``MouseBridge`` thread is started to forward positions to the
             server. Ignored for ``backend="mock"``.
+        log_dir: Directory for ``haptic_server.log``, which captures the
+            server's stdout/stderr when this factory spawns it. ``None``
+            leaves the server's output on the inherited terminal.
 
     Raises:
         ValueError: If ``backend="dhd"`` but the ``dhd`` config block is missing
@@ -203,6 +292,11 @@ def make_haptic_interface(
             )
 
         pre_existing = _haptic_server_alive(zmq_cfg.haptic_state_address)
+        if pre_existing:
+            logger.info(
+                "Attached to an already-running haptic server; its output "
+                "is not captured in the session logs."
+            )
         spawned: subprocess.Popen[bytes] | None = None
 
         if not pre_existing:
@@ -214,11 +308,16 @@ def make_haptic_interface(
                     f"server manually (see docs/rig-setup.md) or remove "
                     f"the auto_start: false override from your rig config."
                 )
-            spawned = _spawn_haptic_server(cfg.dhd, zmq_cfg)
+            spawned = _spawn_haptic_server(cfg.dhd, zmq_cfg, log_dir=log_dir)
+            server_log = log_dir / "haptic_server.log" if log_dir is not None else None
+            if server_log is not None and not server_log.is_file():
+                server_log = None  # could not be opened; output was inherited
             try:
                 _wait_for_server_ready(
                     zmq_cfg.haptic_state_address,
                     timeout_s=cfg.dhd.startup_timeout_s,
+                    proc=spawned,
+                    log_path=server_log,
                 )
             except BaseException:
                 _terminate_server(spawned)

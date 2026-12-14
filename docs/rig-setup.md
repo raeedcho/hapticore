@@ -337,7 +337,13 @@ The factory passes `force_limit_n` from the rig config through as `--force-limit
 
 3. Make sure your rig config (e.g. `configs/rig/rig2.yaml`) has `haptic.dhd.server_binary` pointing to the binary you built, or set the `HAPTICORE_HAPTIC_SERVER_BIN` environment variable (which takes precedence over the config). The env var is useful when the path is rig-specific and you don't want it baked into a shared config file.
 
-4. Run a session. The first run after powering on the device will trigger auto-calibration:
+4. Run a session. The first run after powering on the device will trigger auto-calibration. The terminal shows a warning:
+
+   ```
+   WARNING ... Starting haptic_server with auto-calibration: an uncalibrated delta.3 will move to calibrate; keep hands clear.
+   ```
+
+   The server's own output goes to `{session_dir}/logs/haptic_server.log` rather than the terminal, and looks like this:
 
    ```
    Spawning haptic_server: .../haptic_server --pub-address ...
@@ -534,6 +540,7 @@ pixi run test-interactive --countdown=8 --duration=15
 - If using a custom build that skips `enable_force`, pressing the physical FORCE button on the DHC will enable the amplifiers but *not* the SDK's host-side gravity compensation — the handle will still drop.
 
 **"Error: calibration failed"**
+- This line is written to `{session_dir}/logs/haptic_server.log` (it is not shown in the terminal); the startup error raised by `hapticore run` also includes the last 20 lines of that log.
 - The DRD auto-calibration could not complete and the server exits.
 - Try running the SDK's `autocenter` example manually to diagnose.
 - Make sure the device arms can move freely — obstructions prevent calibration.

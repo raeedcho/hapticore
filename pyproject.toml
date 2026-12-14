@@ -79,6 +79,8 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+timeout = 300
+timeout_method = "thread"
 markers = [
     "hardware: tests that require physical hardware",
     "interactive: tests requiring a human operator at the device (implies hardware)",

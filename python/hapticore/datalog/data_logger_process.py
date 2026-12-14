@@ -56,10 +56,9 @@ class DataLoggerProcess(multiprocessing.Process):
     the stop message is written. Shutdown (``request_shutdown()``) is
     the fallback for a stop message that never arrives. If the files
     can't be opened the process exits before signaling ready.
-    ``subscribed_event`` (optional) is set on the first message received
-    on the event socket, which tells the manager the subscription is
-    live; ``logger_handshake`` session messages exist only to trigger it
-    and are otherwise ignored. There is
+    ``subscribed_event`` (optional) is set once, on the first
+    ``logger_handshake`` session message, which tells the manager both
+    subscriptions are live; handshakes are otherwise ignored. There is
     no ``start_recording`` handling: a process started for one segment
     has nothing to start.
 
@@ -166,6 +165,7 @@ class DataLoggerProcess(multiprocessing.Process):
             self._ready_event.set()
 
         recording = True
+        handshake_seen = False
         haptic_sample_count = 0
         last_error_log_time = 0.0
 
@@ -176,16 +176,22 @@ class DataLoggerProcess(multiprocessing.Process):
                 # Handle event bus messages
                 if event_sub in socks:
                     topic, payload = event_sub.recv_multipart(zmq.NOBLOCK)
-                    if self._subscribed_event is not None:
-                        # First message proves the subscription reached
-                        # the publisher.
-                        self._subscribed_event.set()
                     msg = msgpack.unpackb(payload, raw=False)
                     msg_type = msg.get("__msg_type__")
 
                     if msg_type == "SessionControl":
                         action = msg.get("action")
                         if action == "logger_handshake":
+                            # TOPIC_SESSION is subscribed last, so receiving
+                            # it proves both subscriptions are live. An
+                            # earlier TOPIC_EVENT message proves only the
+                            # first.
+                            if (
+                                self._subscribed_event is not None
+                                and not handshake_seen
+                            ):
+                                self._subscribed_event.set()
+                                handshake_seen = True
                             continue
                         if action == "stop_recording" and recording:
                             self._close_all(

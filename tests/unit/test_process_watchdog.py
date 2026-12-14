@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import multiprocessing
 import threading
+import time
 import types
+from typing import Any
 from unittest.mock import patch
 
 from hapticore.core import process_watchdog
@@ -81,3 +84,35 @@ def test_thread_is_daemon() -> None:
         finally:
             shutdown.set()  # lets the thread exit
             new[0].join(5.0)
+
+
+def _child_exits_mid_watchdog_wait(shutdown: Any) -> None:
+    start_parent_watchdog(shutdown)
+    # Exit while the watchdog thread is parked in its poll wait (0.5 s).
+    time.sleep(0.2)
+
+
+def test_child_exit_mid_wait_does_not_block_parent_set() -> None:
+    """A child exiting mid-wait must not leave a sleeper on the shared Event.
+
+    Regression: the watchdog used to wait on the shared multiprocessing
+    Event; a child exiting while parked there left a dead sleeper, and the
+    parent's next set() blocked forever in Condition.notify().
+    """
+    shutdown = multiprocessing.Event()
+    child = multiprocessing.Process(
+        target=_child_exits_mid_watchdog_wait, args=(shutdown,),
+    )
+    child.start()
+    setter: threading.Thread | None = None
+    try:
+        child.join(10.0)
+        assert not child.is_alive()
+        setter = threading.Thread(target=shutdown.set, daemon=True)
+        setter.start()
+        setter.join(5.0)
+        assert not setter.is_alive(), "shutdown.set() blocked after child exit"
+        assert shutdown.is_set()
+    finally:
+        if child.is_alive():
+            child.terminate()

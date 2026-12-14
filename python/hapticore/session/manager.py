@@ -70,7 +70,6 @@ _RIPPLE_TERMINATE_JOIN_TIMEOUT_S = 2.0
 # DataLoggerProcess timeouts.
 _DATA_LOGGER_READY_TIMEOUT_S = 5.0
 _DATA_LOGGER_READY_POLL_INTERVAL_S = 0.1
-_DATA_LOGGER_SUBSCRIPTION_GRACE_S = 0.05
 _DATA_LOGGER_HANDSHAKE_INTERVAL_S = 0.01
 _DATA_LOGGER_SHUTDOWN_TIMEOUT_S = 3.0
 _DATA_LOGGER_TERMINATE_JOIN_TIMEOUT_S = 2.0
@@ -953,7 +952,6 @@ class SessionManager:
             self._stop_data_logger()
             raise
 
-        time.sleep(_DATA_LOGGER_SUBSCRIPTION_GRACE_S)
         logger.info(
             "DataLoggerProcess ready for segment (pid=%d)", proc.pid,
         )

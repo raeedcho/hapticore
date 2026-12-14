@@ -1030,6 +1030,57 @@ def _wait_for(cond: Any, what: str, republish: Any = None, timeout: float = 15.0
         time.sleep(0.02)
 
 
+class TestLoggerSubscribedEvent:
+    def test_set_only_by_logger_handshake(self, tmp_path: Path) -> None:
+        import multiprocessing
+
+        from hapticore.core.messages import (
+            TOPIC_EVENT,
+            TOPIC_SESSION,
+            ParamUpdate,
+            SessionControl,
+            serialize,
+        )
+
+        (tmp_path / "behavior").mkdir()
+        proc, ready, ctx, pub, zmq_config = _make_real_logger(tmp_path, "subscribed")
+        subscribed = multiprocessing.Event()
+        proc = DataLoggerProcess(
+            tmp_path, "s", zmq_config, ready_event=ready, subscribed_event=subscribed,
+        )
+        params_path = tmp_path / "behavior" / "s_params.tsv"
+        hello = ParamUpdate(
+            timestamp=0.5, trial_number=-1, param="hello",
+            old_value=0, new_value=1,
+        )
+        handshake = serialize(
+            SessionControl(timestamp=0.0, action="logger_handshake", params={}),
+        )
+        try:
+            proc.start()
+            assert ready.wait(10.0)
+            # Ready alone must not set it, and neither may an event message.
+            assert not subscribed.is_set()
+            _wait_for(
+                lambda: "hello" in params_path.read_text(),
+                "event message to be logged",
+                lambda: pub.publish(TOPIC_EVENT, serialize(hello)),
+            )
+            assert not subscribed.is_set()
+            _wait_for(
+                subscribed.is_set,
+                "subscribed_event after handshake",
+                lambda: pub.publish(TOPIC_SESSION, handshake),
+            )
+        finally:
+            proc.request_shutdown()
+            proc.join(5.0)
+            if proc.is_alive():
+                proc.terminate()
+            pub.close()
+            ctx.term()
+
+
 class TestLoggerStartup:
     def test_files_exist_with_headers_when_ready(self, tmp_path: Path) -> None:
         (tmp_path / "behavior").mkdir()

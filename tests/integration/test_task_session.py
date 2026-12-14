@@ -320,9 +320,9 @@ class TestCenterOutIntegration:
         def state_reactive_get_state() -> Any:
             # Move the mock position based on the task's current state
             if hasattr(task, "state"):
-                if task.state in ("move_to_center", "hold_center"):
+                if task.state in ("move_to_center", "center_hold", "delay"):
                     haptic.set_position([0.0, 0.0, 0.0])
-                elif task.state in ("reach", "hold_target"):
+                elif task.state in ("go", "moving", "target_hold"):
                     target = task.current_condition.get(
                         "target_position", [0.08, 0.0]
                     )
@@ -359,7 +359,9 @@ class TestCenterOutIntegration:
             event_publisher=publisher,
             trial_manager=tm,
             params={
-                "hold_time": 0.001,
+                "center_hold_duration": 0.001,
+                "delay_duration": 0.001,
+                "target_hold_duration": 0.001,
                 "reach_timeout": 2.0,
                 "iti_duration": 0.001,
             },

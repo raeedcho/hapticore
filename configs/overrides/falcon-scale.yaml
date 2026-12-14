@@ -22,7 +22,7 @@ experiment_name: "center_out_reaching_falcon"
 
 task:
   params:
-    target_distance: 0.03
+    center_radius: 0.006
     target_radius: 0.006
   conditions:
     - target_id: 0

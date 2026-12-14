@@ -579,21 +579,21 @@ class TestFalconConfigs:
         assert config.experiment_name == "center_out_reaching_falcon"
 
         assert len(config.task.conditions) == 8
-        distance = config.task.params["target_distance"]
+        distance = 0.03  # the ring radius the override's conditions are laid out on
         for condition in config.task.conditions:
             x, y = condition["target_position"]
             magnitude = math.hypot(x, y)
-            # Conditions must agree with target_distance (diagonals are rounded).
+            # Conditions must lie on that ring (diagonals are rounded).
             assert math.isclose(magnitude, distance, rel_tol=1e-3)
             assert magnitude <= self.FALCON_WORKSPACE_HALF_EXTENT_M
 
         # Override wins on a key both layers set.
         assert config.task.params["target_radius"] == 0.006
 
-        # hold_time and iti_duration are set by center_out.yaml and not by the
+        # center_hold_duration and iti_duration are set by center_out.yaml and not by the
         # override. If the merge replaced task.params wholesale instead of
         # merging into it, these keys would be absent.
-        assert "hold_time" in config.task.params, (
+        assert "center_hold_duration" in config.task.params, (
             "task.params was replaced rather than merged — the override layer "
             "dropped params set only by center_out.yaml"
         )

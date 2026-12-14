@@ -55,7 +55,11 @@ class DataLoggerProcess(multiprocessing.Process):
     that it stopped, and exits its loop, so everything published before
     the stop message is written. Shutdown (``request_shutdown()``) is
     the fallback for a stop message that never arrives. If the files
-    can't be opened the process exits before signaling ready. There is
+    can't be opened the process exits before signaling ready.
+    ``subscribed_event`` (optional) is set on the first message received
+    on the event socket, which tells the manager the subscription is
+    live; ``logger_handshake`` session messages exist only to trigger it
+    and are otherwise ignored. There is
     no ``start_recording`` handling: a process started for one segment
     has nothing to start.
 
@@ -91,6 +95,7 @@ class DataLoggerProcess(multiprocessing.Process):
         zmq_config: ZMQConfig,
         *,
         ready_event: multiprocessing.Event | None = None,  # type: ignore[type-arg]
+        subscribed_event: multiprocessing.Event | None = None,  # type: ignore[type-arg]
         log_dir: Path | None = None,
     ) -> None:
         super().__init__(name="DataLoggerProcess", daemon=True)
@@ -99,6 +104,7 @@ class DataLoggerProcess(multiprocessing.Process):
         self._session_id = session_id
         self._zmq_config = zmq_config
         self._ready_event = ready_event
+        self._subscribed_event = subscribed_event
         self._shutdown: multiprocessing.Event = multiprocessing.Event()  # type: ignore[type-arg]
 
     def request_shutdown(self) -> None:
@@ -170,11 +176,17 @@ class DataLoggerProcess(multiprocessing.Process):
                 # Handle event bus messages
                 if event_sub in socks:
                     topic, payload = event_sub.recv_multipart(zmq.NOBLOCK)
+                    if self._subscribed_event is not None:
+                        # First message proves the subscription reached
+                        # the publisher.
+                        self._subscribed_event.set()
                     msg = msgpack.unpackb(payload, raw=False)
                     msg_type = msg.get("__msg_type__")
 
                     if msg_type == "SessionControl":
                         action = msg.get("action")
+                        if action == "logger_handshake":
+                            continue
                         if action == "stop_recording" and recording:
                             self._close_all(
                                 events_file, haptic_file,

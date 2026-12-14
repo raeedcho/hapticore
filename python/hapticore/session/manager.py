@@ -71,6 +71,7 @@ _RIPPLE_TERMINATE_JOIN_TIMEOUT_S = 2.0
 _DATA_LOGGER_READY_TIMEOUT_S = 5.0
 _DATA_LOGGER_READY_POLL_INTERVAL_S = 0.1
 _DATA_LOGGER_SUBSCRIPTION_GRACE_S = 0.05
+_DATA_LOGGER_HANDSHAKE_INTERVAL_S = 0.01
 _DATA_LOGGER_SHUTDOWN_TIMEOUT_S = 3.0
 _DATA_LOGGER_TERMINATE_JOIN_TIMEOUT_S = 2.0
 
@@ -900,11 +901,13 @@ class SessionManager:
         self._stop_data_logger()
 
         ready_event: multiprocessing.Event = multiprocessing.Event()  # type: ignore[type-arg]
+        subscribed_event: multiprocessing.Event = multiprocessing.Event()  # type: ignore[type-arg]
         proc = DataLoggerProcess(
             session_dir=segment_dir,
             session_id=file_prefix,
             zmq_config=self._zmq_config,
             ready_event=ready_event,
+            subscribed_event=subscribed_event,
             log_dir=self._log_dir(),
         )
         self._data_logger_proc = proc
@@ -930,6 +933,22 @@ class SessionManager:
                 ready_event.wait(
                     timeout=min(_DATA_LOGGER_READY_POLL_INTERVAL_S, remaining),
                 )
+
+            # Files are open, but the logger's SUB may not have reached the
+            # publisher yet. Publish a handshake until it receives one.
+            while not subscribed_event.is_set():
+                if not proc.is_alive():
+                    raise RuntimeError(
+                        f"DataLoggerProcess died during startup "
+                        f"(exit code: {proc.exitcode})."
+                    )
+                if time.monotonic() >= deadline:
+                    raise RuntimeError(
+                        f"DataLoggerProcess became ready but did not receive "
+                        f"messages within {_DATA_LOGGER_READY_TIMEOUT_S}s."
+                    )
+                self._publish_session("logger_handshake")
+                subscribed_event.wait(timeout=_DATA_LOGGER_HANDSHAKE_INTERVAL_S)
         except Exception:
             self._stop_data_logger()
             raise

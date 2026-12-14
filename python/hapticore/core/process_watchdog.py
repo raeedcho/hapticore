@@ -68,6 +68,12 @@ def start_parent_watchdog(shutdown: threading.Event | multiprocessing.synchroniz
         shutdown.set()
         return
 
+    # Sleep on a private threading.Event, never on *shutdown*. A child that
+    # exits while this daemon thread is parked in ``shutdown.wait()`` leaves
+    # a dead sleeper on the shared multiprocessing Event, and the parent's
+    # next ``shutdown.set()`` then blocks forever waiting for it to wake.
+    pause = threading.Event()
+
     def _watch() -> None:
         while not shutdown.is_set():
             if os.getppid() != initial_ppid:
@@ -77,7 +83,7 @@ def start_parent_watchdog(shutdown: threading.Event | multiprocessing.synchroniz
                 )
                 shutdown.set()
                 return
-            shutdown.wait(_POLL_INTERVAL_S)
+            pause.wait(_POLL_INTERVAL_S)
 
     threading.Thread(
         target=_watch, name=f"{name}-parent-watchdog", daemon=True,

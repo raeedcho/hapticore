@@ -194,7 +194,7 @@ class CenterOutTask(BaseTask):
             },
         ]
         self._trial_initialized = False
-        self._shown: dict[str, dict[str, Any]] = {}
+        self._shown: set[str] = set()
 
     # --- State callbacks ---
 
@@ -228,7 +228,7 @@ class CenterOutTask(BaseTask):
     def on_enter_go(self, event: Any = None) -> None:
         """Go cue: hide the center target and start the reach timer."""
         self.display.hide_stimulus(_CENTER_ID)
-        self._shown.pop(_CENTER_ID, None)
+        self._shown.discard(_CENTER_ID)
         self.timer.set("time_expired", self.params["reach_timeout"])
         self.sync.send_event_code(CODE_GO)
 
@@ -300,7 +300,7 @@ class CenterOutTask(BaseTask):
             "radius": radius,
             "color": list(color),
         }
-        self._shown[stim_id] = stim
+        self._shown.add(stim_id)
         self.display.show_stimulus(stim_id, stim)
 
     def _reward_terminal(self, outcome: str, code: int) -> None:
@@ -315,9 +315,12 @@ class CenterOutTask(BaseTask):
 
     def _failure_terminal(self, outcome: str, code: int) -> None:
         self.timer.cancel_all()
-        for stim_id, stim in list(self._shown.items()):
-            self._show(stim_id, stim["position"], stim["radius"], FAILURE_COLOR)
-        self.display.update_scene({"__cursor": {"visible": False}})
+        # One update_scene recolors in place; re-showing would log extra onsets.
+        scene: dict[str, Any] = {
+            stim_id: {"color": list(FAILURE_COLOR)} for stim_id in self._shown
+        }
+        scene["__cursor"] = {"visible": False}
+        self.display.update_scene(scene)
         self.log_trial(outcome=outcome)
         self.timer.set("trial_end", self.params["error_timeout"])
         self.sync.send_event_code(code)

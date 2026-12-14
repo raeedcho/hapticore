@@ -230,10 +230,18 @@ def test_leaving_center_during_delay(make_rig: Any) -> None:
     assert rig.outcomes == ["broke_delay"]
     assert rig.sync._event_codes[-1] == 60
     assert rig.rewards == []
-    assert rig.display._call_log[-1] == ("update_scene", {"__cursor": {"visible": False}})
-    stims = rig.display._visible_stimuli
-    assert set(stims) == {"center_target", "peripheral_target"}
-    assert all(s["color"] == center_out.FAILURE_COLOR for s in stims.values())
+    failure = {"color": center_out.FAILURE_COLOR}
+    assert rig.display._call_log[-1] == (
+        "update_scene",
+        {
+            "center_target": failure,
+            "peripheral_target": failure,
+            "__cursor": {"visible": False},
+        },
+    )
+    # Recoloring must not re-show (a second show would log as an onset).
+    shown = [c for c in rig.display._call_log if c[0] == "show_stimulus"]
+    assert [c[1]["stim_id"] for c in shown] == ["center_target", "peripheral_target"]
     # The penalty lasts error_timeout, not iti_duration.
     rig.wait(0.5)
     assert rig.task.state == "broke_delay"
@@ -278,7 +286,16 @@ def test_reach_timeout_hand_leaves_but_misses(make_rig: Any) -> None:
     assert rig.task.state == "reach_timeout"
     assert rig.outcomes == ["reach_timeout"]
     assert rig.sync._event_codes == [10, 11, 20, 30, 31, 61]
-    assert rig.display._visible_stimuli["peripheral_target"]["color"] == center_out.FAILURE_COLOR
+    # Center target was hidden at go, so only the peripheral target is recolored.
+    assert rig.display._call_log[-1] == (
+        "update_scene",
+        {
+            "peripheral_target": {"color": center_out.FAILURE_COLOR},
+            "__cursor": {"visible": False},
+        },
+    )
+    shown = [c for c in rig.display._call_log if c[0] == "show_stimulus"]
+    assert [c[1]["stim_id"] for c in shown] == ["center_target", "peripheral_target"]
 
 
 def test_reach_timer_cancelled_on_target_acquisition(make_rig: Any) -> None:

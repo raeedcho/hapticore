@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import multiprocessing
+import time
 from collections.abc import Iterator
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -13,7 +14,7 @@ import zmq
 from hapticore.display import MockDisplay, make_display_interface
 from hapticore.core.config import DisplayConfig, ZMQConfig
 from hapticore.core.interfaces import DisplayInterface
-from hapticore.core.messaging import EventPublisher
+from hapticore.core.messaging import EventPublisher, make_ipc_address
 
 
 @pytest.fixture
@@ -60,7 +61,7 @@ class TestMakeDisplayInterface:
 
         with patch(
             "hapticore.display.process.DisplayProcess", return_value=fake_proc,
-        ), patch("hapticore.display.factory.time.sleep"):  # skip startup wait
+        ), patch("hapticore.display.factory._wait_for_display_ready"):
             with make_display_interface(
                 cfg, ZMQConfig(), publisher=publisher,
             ) as display:
@@ -86,7 +87,7 @@ class TestMakeDisplayInterface:
 
         with patch(
             "hapticore.display.process.DisplayProcess", return_value=fake_proc,
-        ), patch("hapticore.display.factory.time.sleep"):
+        ), patch("hapticore.display.factory._wait_for_display_ready"):
             with make_display_interface(
                 cfg, ZMQConfig(), publisher=publisher,
             ):
@@ -112,7 +113,7 @@ class TestMakeDisplayInterface:
 
         with patch(
             "hapticore.display.process.DisplayProcess", side_effect=capture,
-        ), patch("hapticore.display.factory.time.sleep"):
+        ), patch("hapticore.display.factory._wait_for_display_ready"):
             with make_display_interface(
                 cfg, ZMQConfig(), publisher=publisher, mouse_queue=queue,
             ):
@@ -155,3 +156,41 @@ class TestMakeDisplayInterface:
         fake_proc.request_shutdown.assert_not_called()
         fake_proc.join.assert_not_called()
         fake_proc.terminate.assert_not_called()
+
+
+class TestWaitForDisplayReady:
+    def test_raises_promptly_with_exit_code_when_process_exits(
+        self, publisher: EventPublisher,
+    ) -> None:
+        cfg = DisplayConfig(backend="psychopy")
+        fake_proc = MagicMock()
+        fake_proc.is_alive.side_effect = [False, False]
+        fake_proc.exitcode = 7
+        zmq_cfg = ZMQConfig(display_event_address=make_ipc_address("test_dev"))
+
+        start = time.monotonic()
+        with patch(
+            "hapticore.display.process.DisplayProcess", return_value=fake_proc,
+        ), pytest.raises(RuntimeError, match="exit code 7"):
+            with make_display_interface(cfg, zmq_cfg, publisher=publisher):
+                pass
+
+        assert time.monotonic() - start < 2.0
+        fake_proc.request_shutdown.assert_called_once()  # cleanup still ran
+
+    def test_raises_on_timeout_when_no_flip_arrives(
+        self, publisher: EventPublisher,
+    ) -> None:
+        cfg = DisplayConfig(backend="psychopy")
+        fake_proc = MagicMock()
+        fake_proc.is_alive.return_value = True
+        zmq_cfg = ZMQConfig(display_event_address=make_ipc_address("test_dev"))
+
+        with patch(
+            "hapticore.display.process.DisplayProcess", return_value=fake_proc,
+        ), patch("hapticore.display.factory._DISPLAY_READY_TIMEOUT_S", 0.3):
+            with pytest.raises(RuntimeError, match="did not confirm"):
+                with make_display_interface(cfg, zmq_cfg, publisher=publisher):
+                    pass
+
+        fake_proc.request_shutdown.assert_called_once()

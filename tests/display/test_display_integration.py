@@ -563,3 +563,65 @@ class TestCartPendulumRendering:
             state_pub.close()
             event_sub.close()
             ctx.term()
+
+
+@pytest.mark.display
+def test_factory_ready_means_first_command_is_not_dropped() -> None:
+    """A show sent right after the factory returns produces a DisplayFlip."""
+    from unittest.mock import patch
+
+    from hapticore.core.messages import DisplayFlip, deserialize
+    from hapticore.core.messaging import EventPublisher
+    from hapticore.display import factory
+    from hapticore.display.process import DisplayProcess
+
+    zmq_cfg = _make_zmq_config()
+    ctx = zmq.Context()
+    pub = EventPublisher(ctx, zmq_cfg.event_pub_address)
+
+    def headless_process(*args: object, **kwargs: object) -> DisplayProcess:
+        kwargs["headless"] = True
+        return DisplayProcess(*args, **kwargs)  # type: ignore[arg-type]
+
+    sub = ctx.socket(zmq.SUB)
+    sub.setsockopt(zmq.LINGER, 0)
+    try:
+        with patch("hapticore.display.process.DisplayProcess", headless_process):
+            with factory.make_display_interface(
+                DisplayConfig(backend="psychopy"), zmq_cfg, publisher=pub,
+            ) as display:
+                # The observer SUB is only for watching; it joins after the
+                # factory returns, so wait for a heartbeat (not a sleep)
+                # before judging the flips.
+                sub.connect(zmq_cfg.display_event_address)
+                sub.subscribe(TOPIC_EVENT)
+                deadline = time.monotonic() + 5.0
+                heard = False
+                while not heard:
+                    assert time.monotonic() < deadline, "observer never joined"
+                    if sub.poll(50):
+                        _t, data = sub.recv_multipart()
+                        heard = msgpack.unpackb(data, raw=False)["__msg_type__"] == (
+                            "DisplayHeartbeat"
+                        )
+                display.show_stimulus("target", {"type": "circle", "radius": 0.01})
+                seen: list[object] = []
+                shown = False
+                while not shown:
+                    assert time.monotonic() < deadline, f"no show flip; saw {seen}"
+                    if not sub.poll(50):
+                        continue
+                    _t, data = sub.recv_multipart()
+                    try:
+                        flip = deserialize(data, DisplayFlip)
+                    except TypeError:
+                        continue  # heartbeat
+                    seen.append(flip.changes)  # type: ignore[attr-defined]
+                    shown = any(
+                        c["action"] == "show" and c["stim_id"] == "target"
+                        for c in flip.changes  # type: ignore[attr-defined]
+                    )
+    finally:
+        sub.close()
+        pub.close()
+        ctx.term()

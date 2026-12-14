@@ -219,19 +219,31 @@ class TestDisplayIntegration:
             # Missing stim_id raises inside the handler: not applied.
             h.send({"action": "show", "params": {"type": "circle", "radius": 0.01}})
             h.send({"action": "bogus"})
-            time.sleep(0.5)
-            h.pump()
-            assert h.flips == []
+            # Commands are handled in order, so the first flip is the clear's
+            # only if neither failure counted as applied.
+            h.send({"action": "clear"})
+            flip = h.wait_for_flips(1)[0]
+            assert flip["sequence"] == 0
+            assert flip["changes"] == [{"action": "clear", "stim_id": None}]
 
     def test_idle_frames_publish_no_flip_but_heartbeats(self) -> None:
         with _DisplayHarness() as h:
             h.wait_for_heartbeats(2)
             assert h.flips == []
 
-    def test_heartbeat_arrives_within_one_second(self) -> None:
-        with _DisplayHarness(settle=False) as h:
-            h.wait_for_heartbeats(1, timeout=1.0)
+    def test_heartbeat_cadence(self) -> None:
+        """After startup, heartbeats keep a cadence the logger handshake can rely on."""
+        with _DisplayHarness() as h:
+            # The harness has settled on the first heartbeat, so startup
+            # (PsychoPy import, window creation) is excluded from the timing.
             assert h.heartbeats[0]["__msg_type__"] == "DisplayHeartbeat"
+            # Check cadence from the messages' own timestamps: the first
+            # heartbeat plus 5 more, spanning under 1 s, each gap under 0.25 s.
+            h.wait_for_heartbeats(6, timeout=5.0)
+            stamps = [float(m["timestamp"]) for m in h.heartbeats[:6]]
+            assert stamps[-1] - stamps[0] < 1.0, stamps
+            gaps = [b - a for a, b in zip(stamps, stamps[1:], strict=False)]
+            assert all(0 < g < 0.25 for g in gaps), gaps
 
     def test_show_hide_show_no_crash(self) -> None:
         """Send show, hide, then show again for same stim_id — no crash."""

@@ -228,6 +228,7 @@ Offline alignment extracts sync edges from each system (emitted by the Teensy sy
     │   ├── *_events.tsv      # all state transitions and events
     │   ├── *_trials.tsv      # per-trial summary, including the parameter values each trial used
     │   ├── *_params.tsv      # applied parameter changes (timestamp, first trial using the new value, param, old/new value as JSON)
+    │   ├── *_display.tsv     # one row per changed display frame (flip time, sequence, command time, photodiode state, changes as JSON)
     │   ├── *_haptic.bin      # high-rate haptic state (float64)
     │   └── *_haptic.json     # haptic binary sidecar (columns, dtype, sample count)
     ├── neural/

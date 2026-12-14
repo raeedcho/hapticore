@@ -222,6 +222,23 @@ class DataLoggerProcess(multiprocessing.Process):
                                 handshake_seen = True
                             continue
                         if action == "stop_recording" and recording:
+                            # The display publishes on its own socket, so a
+                            # flip already queued on display_sub is not
+                            # ordered against stop_recording. Write any
+                            # pending flips before closing the file.
+                            while display_file is not None:
+                                try:
+                                    _t, pending = display_sub.recv_multipart(zmq.NOBLOCK)
+                                except zmq.Again:
+                                    break
+                                try:
+                                    pmsg = msgpack.unpackb(pending, raw=False)
+                                    if pmsg.get("__msg_type__") == "DisplayFlip":
+                                        pline = self._format_display_flip(pmsg)
+                                        if pline is not None:
+                                            display_file.write(pline)
+                                except Exception:
+                                    logger.exception("Error writing pending display flip")
                             self._close_all(
                                 events_file, haptic_file,
                                 trials_file, params_file, display_file,
@@ -239,8 +256,10 @@ class DataLoggerProcess(multiprocessing.Process):
                                 "DataLogger: recording stopped "
                                 "(%d haptic samples)", haptic_sample_count,
                             )
-                            # Everything published before stop_recording
-                            # has been handled (single ordered publisher).
+                            # Everything published on the event bus before
+                            # stop_recording has been handled (single ordered
+                            # publisher); pending display flips were drained
+                            # above.
                             break
 
                     elif recording and events_file is not None:

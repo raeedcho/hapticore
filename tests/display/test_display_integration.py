@@ -583,28 +583,21 @@ def test_factory_ready_means_first_command_is_not_dropped() -> None:
         kwargs["headless"] = True
         return DisplayProcess(*args, **kwargs)  # type: ignore[arg-type]
 
+    # The observer joins before the factory runs, so it cannot act as a
+    # readiness barrier itself: the show below is the first thing sent after
+    # the factory returns, and only the factory's own wait can make it safe.
     sub = ctx.socket(zmq.SUB)
     sub.setsockopt(zmq.LINGER, 0)
+    sub.setsockopt(zmq.RECONNECT_IVL, 5)
+    sub.connect(zmq_cfg.display_event_address)
+    sub.subscribe(TOPIC_EVENT)
     try:
         with patch("hapticore.display.process.DisplayProcess", headless_process):
             with factory.make_display_interface(
                 DisplayConfig(backend="psychopy"), zmq_cfg, publisher=pub,
             ) as display:
-                # The observer SUB is only for watching; it joins after the
-                # factory returns, so wait for a heartbeat (not a sleep)
-                # before judging the flips.
-                sub.connect(zmq_cfg.display_event_address)
-                sub.subscribe(TOPIC_EVENT)
-                deadline = time.monotonic() + 5.0
-                heard = False
-                while not heard:
-                    assert time.monotonic() < deadline, "observer never joined"
-                    if sub.poll(50):
-                        _t, data = sub.recv_multipart()
-                        heard = msgpack.unpackb(data, raw=False)["__msg_type__"] == (
-                            "DisplayHeartbeat"
-                        )
                 display.show_stimulus("target", {"type": "circle", "radius": 0.01})
+                deadline = time.monotonic() + 5.0
                 seen: list[object] = []
                 shown = False
                 while not shown:
@@ -612,10 +605,9 @@ def test_factory_ready_means_first_command_is_not_dropped() -> None:
                     if not sub.poll(50):
                         continue
                     _t, data = sub.recv_multipart()
-                    try:
-                        flip = deserialize(data, DisplayFlip)
-                    except TypeError:
+                    if msgpack.unpackb(data, raw=False).get("__msg_type__") != "DisplayFlip":
                         continue  # heartbeat
+                    flip = deserialize(data, DisplayFlip)
                     seen.append(flip.changes)  # type: ignore[attr-defined]
                     shown = any(
                         c["action"] == "show" and c["stim_id"] == "target"

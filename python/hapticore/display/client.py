@@ -51,7 +51,7 @@ class DisplayClient:
         """
         raise NotImplementedError(
             "DisplayClient does not yet subscribe to display timing events. "
-            "Use stimulus_onset events from display_event_address directly."
+            "Use DisplayFlip messages from display_event_address directly."
         )
 
     def _send(self, cmd: dict[str, Any]) -> None:

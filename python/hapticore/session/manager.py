@@ -908,6 +908,7 @@ class SessionManager:
             ready_event=ready_event,
             subscribed_event=subscribed_event,
             log_dir=self._log_dir(),
+            display_expected=self._config.display.backend == "psychopy",
         )
         self._data_logger_proc = proc
         self._data_logger_started = False

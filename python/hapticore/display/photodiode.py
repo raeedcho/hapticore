@@ -1,8 +1,9 @@
 """Photodiode patch for frame-accurate timing verification.
 
 Renders a small high-contrast square in a configurable screen corner
-that toggles between black and white on stimulus onset, allowing an
-external photodiode sensor to measure true display latency.
+that toggles between black and white on every frame with an applied
+display command, allowing an external photodiode sensor to measure true
+display latency.
 """
 
 from __future__ import annotations
@@ -83,7 +84,7 @@ def remap_corner_for_mirror(
 
 
 class PhotodiodePatch:
-    """High-contrast square that toggles on stimulus onset for timing verification.
+    """High-contrast square that toggles on every frame with an applied display command.
 
     Parameters
     ----------
@@ -127,7 +128,7 @@ class PhotodiodePatch:
         return self._is_white
 
     def trigger(self) -> None:
-        """Toggle between black and white. Call on stimulus onset."""
+        """Toggle between black and white. Call once per frame with an applied display command."""
         if not self._enabled:
             return
         self._is_white = not self._is_white

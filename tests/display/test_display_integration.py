@@ -29,6 +29,78 @@ def _make_zmq_config() -> ZMQConfig:
     )
 
 
+class _DisplayHarness:
+    """Run a headless DisplayProcess and collect its timing messages."""
+
+    def __init__(self, config: DisplayConfig | None = None, *, settle: bool = True) -> None:
+        from hapticore.display.process import DisplayProcess
+
+        self._zmq_config = _make_zmq_config()
+        self._settle = settle
+        self.proc = DisplayProcess(
+            display_config=config or DisplayConfig(),
+            zmq_config=self._zmq_config,
+            headless=True,
+        )
+        self.flips: list[dict[str, object]] = []
+        self.heartbeats: list[dict[str, object]] = []
+
+    def __enter__(self) -> _DisplayHarness:
+        self.ctx = zmq.Context()
+        self.pub = self.ctx.socket(zmq.PUB)
+        self.pub.setsockopt(zmq.LINGER, 0)
+        self.pub.bind(self._zmq_config.event_pub_address)
+        self.sub = self.ctx.socket(zmq.SUB)
+        self.sub.setsockopt(zmq.LINGER, 0)
+        self.sub.connect(self._zmq_config.display_event_address)
+        self.sub.subscribe(TOPIC_EVENT)
+        self.proc.start()
+        if self._settle:
+            # Heartbeats prove the timing stream is up; the display's own
+            # command SUB connects at about the same time.
+            self.wait_for_heartbeats(1, timeout=15.0)
+            time.sleep(0.5)
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.proc.request_shutdown()
+        self.proc.join(timeout=3.0)
+        alive = self.proc.is_alive()
+        self.pub.close()
+        self.sub.close()
+        self.ctx.term()
+        assert not alive
+
+    def send(self, cmd: dict[str, object]) -> None:
+        cmd = {**cmd, "timestamp": time.monotonic()}
+        self.pub.send_multipart(
+            [TOPIC_DISPLAY, msgpack.packb(cmd, use_bin_type=True)],
+        )
+
+    def pump(self, timeout_ms: int = 0) -> None:
+        while self.sub.poll(timeout_ms):
+            _topic, data = self.sub.recv_multipart()
+            msg = msgpack.unpackb(data, raw=False)
+            if msg["__msg_type__"] == "DisplayFlip":
+                self.flips.append(msg)
+            else:
+                self.heartbeats.append(msg)
+            timeout_ms = 0
+
+    def _wait(self, cond: object, what: str, timeout: float) -> None:
+        deadline = time.monotonic() + timeout
+        while not cond():  # type: ignore[operator]
+            assert time.monotonic() < deadline, f"timed out waiting for {what}"
+            self.pump(50)
+
+    def wait_for_flips(self, n: int, timeout: float = 5.0) -> list[dict[str, object]]:
+        self._wait(lambda: len(self.flips) >= n, f"{n} DisplayFlip(s)", timeout)
+        return self.flips
+
+    def wait_for_heartbeats(self, n: int, timeout: float = 5.0) -> None:
+        self._wait(lambda: len(self.heartbeats) >= n, f"{n} heartbeat(s)", timeout)
+
+
 @pytest.mark.display
 class TestDisplayIntegration:
     """Full integration tests for DisplayProcess frame loop."""
@@ -74,72 +146,104 @@ class TestDisplayIntegration:
             pub.close()
             ctx.term()
 
-    def test_stimulus_onset_event_published(self) -> None:
-        """Send 'show' command, subscribe to timing events, verify onset event."""
-        from hapticore.display.process import DisplayProcess
+    def test_show_publishes_display_flip(self) -> None:
+        """A 'show' command yields a DisplayFlip with the stim and flip time."""
+        with _DisplayHarness() as h:
+            h.send({"action": "show", "stim_id": "target",
+                    "params": {"type": "circle", "radius": 0.01}})
+            flips = h.wait_for_flips(1)
+            flip = flips[0]
+            assert flip["__msg_type__"] == "DisplayFlip"
+            assert flip["changes"] == [{"action": "show", "stim_id": "target"}]
+            assert flip["sequence"] == 0
+            assert flip["photodiode"] == 1
+            assert flip["timestamp"] >= flip["command_timestamp"] > 0
 
-        zmq_config = _make_zmq_config()
-        proc = DisplayProcess(
-            display_config=DisplayConfig(),
-            zmq_config=zmq_config,
-            headless=True,
-        )
-        proc.start()
+    def test_hide_only_frame_publishes_flip_and_toggles_patch(self) -> None:
+        with _DisplayHarness() as h:
+            h.send({"action": "show", "stim_id": "target",
+                    "params": {"type": "circle", "radius": 0.01}})
+            h.wait_for_flips(1)
+            h.send({"action": "hide", "stim_id": "target"})
+            flips = h.wait_for_flips(2)
+            assert flips[1]["changes"] == [{"action": "hide", "stim_id": "target"}]
+            assert flips[1]["photodiode"] == 0
 
-        ctx = zmq.Context()
+    def test_clear_only_frame_publishes_flip_and_toggles_patch(self) -> None:
+        with _DisplayHarness() as h:
+            h.send({"action": "clear"})
+            flips = h.wait_for_flips(1)
+            assert flips[0]["changes"] == [{"action": "clear", "stim_id": None}]
+            assert flips[0]["photodiode"] == 1
 
-        # Publisher for display commands
-        pub = ctx.socket(zmq.PUB)
-        pub.setsockopt(zmq.LINGER, 0)
-        pub.bind(zmq_config.event_pub_address)
+    def test_update_scene_frame_lists_updates_including_cursor(self) -> None:
+        with _DisplayHarness() as h:
+            h.send({"action": "show", "stim_id": "target",
+                    "params": {"type": "circle", "radius": 0.01}})
+            h.wait_for_flips(1)
+            h.send({"action": "update_scene", "params": {
+                "__cursor": {"visible": False},
+                "target": {"position": [0.01, 0.0]},
+            }})
+            flips = h.wait_for_flips(2)
+            assert flips[1]["changes"] == [
+                {"action": "update", "stim_id": "__cursor"},
+                {"action": "update", "stim_id": "target"},
+            ]
+            assert flips[1]["photodiode"] == 0
 
-        # Subscriber for timing events
-        event_sub = ctx.socket(zmq.SUB)
-        event_sub.setsockopt(zmq.LINGER, 0)
-        event_sub.connect(zmq_config.display_event_address)
-        event_sub.subscribe(TOPIC_EVENT)
+    def test_cursor_only_update_toggles_patch(self) -> None:
+        with _DisplayHarness() as h:
+            h.send({"action": "update_scene",
+                    "params": {"__cursor": {"visible": False}}})
+            flips = h.wait_for_flips(1)
+            assert flips[0]["changes"] == [{"action": "update", "stim_id": "__cursor"}]
+            assert flips[0]["photodiode"] == 1
 
-        try:
-            time.sleep(2.5)
+    def test_consecutive_changed_frames_alternate_and_count(self) -> None:
+        with _DisplayHarness() as h:
+            for i in range(3):
+                h.send({"action": "clear"})
+                h.wait_for_flips(i + 1)
+            flips = h.flips
+            assert [f["sequence"] for f in flips[:3]] == [0, 1, 2]
+            assert [f["photodiode"] for f in flips[:3]] == [1, 0, 1]
 
-            cmd_ts = time.monotonic()
-            payload = msgpack.packb(
-                {
-                    "action": "show",
-                    "stim_id": "target",
-                    "params": {"type": "circle", "radius": 0.01},
-                    "timestamp": cmd_ts,
-                },
-                use_bin_type=True,
-            )
-            pub.send_multipart([TOPIC_DISPLAY, payload])
+    def test_disabled_photodiode_reports_none(self) -> None:
+        with _DisplayHarness(DisplayConfig(photodiode_enabled=False)) as h:
+            h.send({"action": "clear"})
+            assert h.wait_for_flips(1)[0]["photodiode"] is None
 
-            # Wait for timing event
-            poller = zmq.Poller()
-            poller.register(event_sub, zmq.POLLIN)
-            received = False
-            deadline = time.monotonic() + 3.0
-            while time.monotonic() < deadline:
-                socks = dict(poller.poll(100))
-                if event_sub in socks:
-                    topic, data = event_sub.recv_multipart()
-                    assert topic == TOPIC_EVENT
-                    event = msgpack.unpackb(data, raw=False)
-                    assert event["event_name"] == "stimulus_onset"
-                    assert "target" in event["data"]["stim_ids"]
-                    assert "onset_timestamp" in event["data"]
-                    assert event["data"]["onset_timestamp"] > 0
-                    received = True
-                    break
+    def test_failed_command_publishes_no_flip(self) -> None:
+        with _DisplayHarness() as h:
+            # Missing stim_id raises inside the handler: not applied.
+            h.send({"action": "show", "params": {"type": "circle", "radius": 0.01}})
+            h.send({"action": "bogus"})
+            # Commands are handled in order, so the first flip is the clear's
+            # only if neither failure counted as applied.
+            h.send({"action": "clear"})
+            flip = h.wait_for_flips(1)[0]
+            assert flip["sequence"] == 0
+            assert flip["changes"] == [{"action": "clear", "stim_id": None}]
 
-            assert received, "Did not receive stimulus_onset timing event"
-        finally:
-            proc.request_shutdown()
-            proc.join(timeout=3.0)
-            assert not proc.is_alive()
-            pub.close()
-            event_sub.close()
-            ctx.term()
+    def test_idle_frames_publish_no_flip_but_heartbeats(self) -> None:
+        with _DisplayHarness() as h:
+            h.wait_for_heartbeats(2)
+            assert h.flips == []
+
+    def test_heartbeat_cadence(self) -> None:
+        """After startup, heartbeats keep a cadence the logger handshake can rely on."""
+        with _DisplayHarness() as h:
+            # The harness has settled on the first heartbeat, so startup
+            # (PsychoPy import, window creation) is excluded from the timing.
+            assert h.heartbeats[0]["__msg_type__"] == "DisplayHeartbeat"
+            # Check cadence from the messages' own timestamps: the first
+            # heartbeat plus 5 more, spanning under 1 s, each gap under 0.25 s.
+            h.wait_for_heartbeats(6, timeout=5.0)
+            stamps = [float(m["timestamp"]) for m in h.heartbeats[:6]]
+            assert stamps[-1] - stamps[0] < 1.0, stamps
+            gaps = [b - a for a, b in zip(stamps, stamps[1:], strict=False)]
+            assert all(0 < g < 0.25 for g in gaps), gaps
 
     def test_show_hide_show_no_crash(self) -> None:
         """Send show, hide, then show again for same stim_id — no crash."""
@@ -436,7 +540,7 @@ class TestCartPendulumRendering:
 
             assert proc.is_alive()
 
-            # Check for at least one stimulus_onset event
+            # Check for at least one DisplayFlip
             poller = zmq.Poller()
             poller.register(event_sub, zmq.POLLIN)
             received = False
@@ -446,11 +550,11 @@ class TestCartPendulumRendering:
                 if event_sub in socks:
                     _topic, data = event_sub.recv_multipart()
                     event = msgpack.unpackb(data, raw=False)
-                    if event.get("event_name") == "stimulus_onset":
+                    if event.get("__msg_type__") == "DisplayFlip":
                         received = True
                         break
 
-            assert received, "Expected at least one stimulus_onset event"
+            assert received, "Expected at least one DisplayFlip"
         finally:
             proc.request_shutdown()
             proc.join(timeout=3.0)

@@ -148,6 +148,43 @@ class TrialResult:
     extra_data: dict[str, Any]
 
 
+@dataclasses.dataclass(slots=True)
+class DisplayFlip:
+    """One changed display frame, published by DisplayProcess after the flip.
+
+    Published on ``display_event_address`` with ``TOPIC_EVENT``. Every
+    frame in which at least one display command was applied without
+    raising produces exactly one ``DisplayFlip`` and one photodiode edge.
+    DataLoggerProcess writes each one to ``{prefix}_display.tsv``.
+
+    ``timestamp`` is the flip time (``time.monotonic()``, same clock as
+    ``events.tsv``). ``sequence`` counts DisplayFlip messages since the
+    display process started, from 0, so gaps reveal dropped messages.
+    ``command_timestamp`` is the earliest send timestamp among the
+    frame's applied commands. ``photodiode`` is the patch state drawn in
+    that frame (1 white, 0 black) or ``None`` when the patch is disabled.
+    ``changes`` lists the applied commands in order, each
+    ``{"action": ..., "stim_id": ...}``.
+    """
+
+    timestamp: float
+    sequence: int
+    command_timestamp: float
+    photodiode: int | None
+    changes: list[dict[str, Any]]
+
+
+@dataclasses.dataclass(slots=True)
+class DisplayHeartbeat:
+    """Published by DisplayProcess every 100 ms on ``display_event_address``.
+
+    Lets DataLoggerProcess prove its display subscription is live without
+    waiting for a scene change. Never written to disk.
+    """
+
+    timestamp: float
+
+
 # Type alias for all message types
 MessageType = (
     HapticState
@@ -158,6 +195,8 @@ MessageType = (
     | SessionControl
     | ParamUpdate
     | TrialResult
+    | DisplayFlip
+    | DisplayHeartbeat
 )
 
 # Map class names to classes for deserialization
@@ -181,7 +220,9 @@ def deserialize(
     | type[CommandResponse]
     | type[SessionControl]
     | type[ParamUpdate]
-    | type[TrialResult],
+    | type[TrialResult]
+    | type[DisplayFlip]
+    | type[DisplayHeartbeat],
 ) -> MessageType:
     """Deserialize msgpack bytes to a message dataclass."""
     unpacked = msgpack.unpackb(data, raw=False)

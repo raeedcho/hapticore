@@ -158,10 +158,10 @@ class TestDrainMessages:
 
 
 class TestPhotodiodeInFrameLoop:
-    """Verify _handle_display_command returns stim_id on show, None otherwise.
+    """Verify _handle_display_command reports the changes each command applied.
 
-    The frame loop uses the return value to decide whether to trigger
-    the photodiode: ``if shown_stim_ids and photodiode is not None``.
+    The frame loop toggles the photodiode and publishes a DisplayFlip for
+    any frame where a command returned a (non-None) list of changes.
     """
 
     def _make_proc(self) -> DisplayProcess:
@@ -171,29 +171,44 @@ class TestPhotodiodeInFrameLoop:
             headless=True,
         )
 
-    def test_show_returns_stim_id(self) -> None:
-        """'show' command returns stim_id, which causes photodiode.trigger()."""
+    def test_show_reports_stim_id(self) -> None:
         proc = self._make_proc()
-        scene = MagicMock()
         cmd = {"action": "show", "stim_id": "target", "params": {"type": "circle"}}
-        result = proc._handle_display_command(scene, cmd)
-        assert result == "target"
+        result = proc._handle_display_command(MagicMock(), cmd)
+        assert result == [{"action": "show", "stim_id": "target"}]
 
-    def test_hide_returns_none(self) -> None:
-        """'hide' command returns None — photodiode should not trigger."""
+    def test_hide_reports_stim_id(self) -> None:
         proc = self._make_proc()
-        scene = MagicMock()
         cmd = {"action": "hide", "stim_id": "target"}
-        result = proc._handle_display_command(scene, cmd)
-        assert result is None
+        result = proc._handle_display_command(MagicMock(), cmd)
+        assert result == [{"action": "hide", "stim_id": "target"}]
 
-    def test_clear_returns_none(self) -> None:
-        """'clear' command returns None — photodiode should not trigger."""
+    def test_clear_reports_none_stim_id(self) -> None:
+        proc = self._make_proc()
+        result = proc._handle_display_command(MagicMock(), {"action": "clear"})
+        assert result == [{"action": "clear", "stim_id": None}]
+
+    def test_update_scene_reports_one_entry_per_key(self) -> None:
+        proc = self._make_proc()
+        cmd = {
+            "action": "update_scene",
+            "params": {"__cursor": {"visible": True}, "a": {}, "b": {}},
+        }
+        result = proc._handle_display_command(MagicMock(), cmd)
+        assert result == [
+            {"action": "update", "stim_id": "__cursor"},
+            {"action": "update", "stim_id": "a"},
+            {"action": "update", "stim_id": "b"},
+        ]
+
+    def test_raising_or_unknown_command_reports_none(self) -> None:
         proc = self._make_proc()
         scene = MagicMock()
-        cmd = {"action": "clear"}
-        result = proc._handle_display_command(scene, cmd)
-        assert result is None
+        scene.hide.side_effect = RuntimeError("boom")
+        assert proc._handle_display_command(
+            scene, {"action": "hide", "stim_id": "x"},
+        ) is None
+        assert proc._handle_display_command(scene, {"action": "bogus"}) is None
 
 
 class TestUpdateFromFieldState:

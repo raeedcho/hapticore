@@ -58,6 +58,7 @@ The environment is already set up: locally by the human, in Copilot's cloud by .
 - Use `time.monotonic()` for timestamps. In task and controller code, use `TimerManager` for timing; `time.sleep()` is only for the main loop's rate limiting. Cross-system alignment uses the Teensy's hardware pulses, never software clocks.
 - `xipppy` is not redistributable. Never add it as a dependency. It is imported lazily in `recording/xipppy_client.py`, tests use mocks, and the API is summarized in `docs/xipppy_api_reference.md`.
 - New tasks subclass `BaseTask`. Start from `tasks/template_task.py` and see `docs/task_authoring_guide.md`. Each task's `PARAMS` is standalone, not inherited.
+- Every display command toggles the photodiode patch and adds a row to `display.tsv`; send display commands only when the scene should change, never per tick.
 - Never draw random values in task code. Per-trial variation is a `ParamSpec(randomizable=True)` param with a distribution in the experiment YAML; callbacks just read `self.params` (ADR-018).
 - Every multiprocessing child calls `start_parent_watchdog(self._shutdown)` and the logging setup in `core/log_setup.py` at the top of `run()`, so it shuts down through its normal path if the parent dies and writes its own file under the session's `logs/`.
 - A ParamSpec whose value reaches a force field needs bounds at least as strict as that field's `update_params()` checks: the server keeps the previous field when it rejects one, and the task never sees the error.

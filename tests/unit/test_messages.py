@@ -141,7 +141,7 @@ class TestTrialEvent:
     def test_round_trip(self) -> None:
         msg = TrialEvent(
             timestamp=200.0,
-            event_name="stimulus_onset",
+            event_name="stimulus_on",
             event_code=10,
             trial_number=3,
             data={"stim_id": "target_1", "position": [0.05, 0.0]},
@@ -149,7 +149,7 @@ class TestTrialEvent:
         data = serialize(msg)
         restored = deserialize(data, TrialEvent)
         assert isinstance(restored, TrialEvent)
-        assert restored.event_name == "stimulus_onset"
+        assert restored.event_name == "stimulus_on"
         assert restored.data["stim_id"] == "target_1"
         assert restored.data["position"] == [0.05, 0.0]
 

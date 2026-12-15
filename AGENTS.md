@@ -64,6 +64,7 @@ The environment is already set up: locally by the human, in Copilot's cloud by .
 - Every multiprocessing child calls `start_parent_watchdog(self._shutdown)` and the logging setup in `core/log_setup.py` at the top of `run()`, so it shuts down through its normal path if the parent dies and writes its own file under the session's `logs/`.
 - A ParamSpec whose value reaches a force field needs bounds at least as strict as that field's `update_params()` checks: the server keeps the previous field when it rejects one, and the task never sees the error.
 - hapticore.* loggers write DEBUG to the session logs in every process, synchronously; never log per frame, per sample, or per tick.
+- Every write to the Teensy goes through `SyncProcess`'s logging write method, so each line lands in `teensy.tsv`. Never call `client.write()` directly.
 - Never `.wait()` on a `multiprocessing.Event` in a process that can exit on its own: a waiter that exits mid-wait makes every later `set()` from another process block forever. Poll `is_set()` and sleep on a `threading.Event` instead.
 
 ## Python tests

@@ -185,6 +185,37 @@ class DisplayHeartbeat:
     timestamp: float
 
 
+@dataclasses.dataclass(slots=True)
+class TeensyCommand:
+    """One line written to the Teensy serial port, published by SyncProcess.
+
+    Published on ``sync_event_address`` with ``TOPIC_EVENT`` right after
+    the write returns. DataLoggerProcess writes each one to
+    ``{prefix}_teensy.tsv``.
+
+    ``timestamp`` is ``time.monotonic()`` read as soon as the write
+    returned (same clock as ``events.tsv``). ``sequence`` counts
+    ``TeensyCommand`` messages since the process started, from 0, so gaps
+    reveal dropped messages. ``command`` is the line without its newline,
+    such as ``"E20"``, ``"R100"``, or ``"S1"``.
+    """
+
+    timestamp: float
+    sequence: int
+    command: str
+
+
+@dataclasses.dataclass(slots=True)
+class SyncHeartbeat:
+    """Published by SyncProcess every 100 ms on ``sync_event_address``.
+
+    Lets DataLoggerProcess prove its sync subscription is live without
+    waiting for a command. Never written to disk.
+    """
+
+    timestamp: float
+
+
 # Type alias for all message types
 MessageType = (
     HapticState
@@ -197,6 +228,8 @@ MessageType = (
     | TrialResult
     | DisplayFlip
     | DisplayHeartbeat
+    | TeensyCommand
+    | SyncHeartbeat
 )
 
 # Map class names to classes for deserialization
@@ -222,7 +255,9 @@ def deserialize(
     | type[ParamUpdate]
     | type[TrialResult]
     | type[DisplayFlip]
-    | type[DisplayHeartbeat],
+    | type[DisplayHeartbeat]
+    | type[TeensyCommand]
+    | type[SyncHeartbeat],
 ) -> MessageType:
     """Deserialize msgpack bytes to a message dataclass."""
     unpacked = msgpack.unpackb(data, raw=False)

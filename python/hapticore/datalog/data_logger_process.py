@@ -46,6 +46,9 @@ class DataLoggerProcess(multiprocessing.Process):
     - display_event_address / TOPIC_EVENT: DisplayFlip messages →
       appended to a display TSV file. DisplayHeartbeat messages are
       never written; they only prove the subscription is live.
+    - sync_event_address / TOPIC_EVENT: TeensyCommand messages →
+      appended to a teensy TSV file. SyncHeartbeat messages are never
+      written; they only prove the subscription is live.
 
     Also subscribes to event_pub_address / TOPIC_SESSION for the
     stop_recording command.
@@ -64,11 +67,13 @@ class DataLoggerProcess(multiprocessing.Process):
     event-bus subscriptions are live; handshakes are otherwise ignored.
     When ``display_expected`` is true (the session runs a
     ``DisplayProcess``), it is set only after a message has also arrived
-    on the display socket. There is
+    on the display socket, and when ``sync_expected`` is true (the
+    session runs a ``SyncProcess``), also after a message has arrived on
+    the sync socket. There is
     no ``start_recording`` handling: a process started for one segment
     has nothing to start.
 
-    Flushing: the four TSV files are line-buffered, so each row reaches
+    Flushing: the five TSV files are line-buffered, so each row reaches
     the OS as soon as it is written and a crash of a hapticore process
     loses no logged rows. ``haptic.bin`` stays block-buffered; a crash
     loses at most its last buffer (a few KB). Rows reach the OS page
@@ -88,6 +93,9 @@ class DataLoggerProcess(multiprocessing.Process):
     - {session_id}_display.tsv: tab-separated log of display flips, one
       row per changed frame (flip_time_s, sequence, command_time_s,
       photodiode, changes as JSON)
+    - {session_id}_teensy.tsv: tab-separated log of every line
+      ``SyncProcess`` wrote to the Teensy (timestamp_s, sequence,
+      command); header only when the session has no ``SyncProcess``
     - {session_id}_haptic.bin: flat little-endian float64 binary
     - {session_id}_haptic.json: sidecar describing columns, dtype,
       sample count
@@ -106,8 +114,10 @@ class DataLoggerProcess(multiprocessing.Process):
         subscribed_event: multiprocessing.Event | None = None,  # type: ignore[type-arg]
         log_dir: Path | None = None,
         display_expected: bool = False,
+        sync_expected: bool = False,
     ) -> None:
         super().__init__(name="DataLoggerProcess", daemon=True)
+        self._sync_expected = sync_expected
         self._display_expected = display_expected
         self._log_dir = log_dir
         self._session_dir = session_dir
@@ -134,6 +144,7 @@ class DataLoggerProcess(multiprocessing.Process):
         trials_path = behavior_dir / f"{self._session_id}_trials.tsv"
         params_path = behavior_dir / f"{self._session_id}_params.tsv"
         display_path = behavior_dir / f"{self._session_id}_display.tsv"
+        teensy_path = behavior_dir / f"{self._session_id}_teensy.tsv"
 
         # Open all files before signaling ready. On failure the process
         # exits without setting ready_event, so start_recording() raises.
@@ -143,15 +154,18 @@ class DataLoggerProcess(multiprocessing.Process):
         trials_file: TextIO | None = None
         params_file: TextIO | None = None
         display_file: TextIO | None = None
+        teensy_file: TextIO | None = None
         try:
             events_file, haptic_file = self._open_files(events_path, haptic_bin_path)
             trials_file = self._open_trials_file(trials_path)
             params_file = self._open_params_file(params_path)
             display_file = self._open_display_file(display_path)
+            teensy_file = self._open_teensy_file(teensy_path)
         except Exception:
             logger.exception("DataLogger: could not open behavior files")
             self._close_all(
                 events_file, haptic_file, trials_file, params_file, display_file,
+                teensy_file,
             )
             raise
 
@@ -180,10 +194,18 @@ class DataLoggerProcess(multiprocessing.Process):
         display_sub.subscribe(TOPIC_EVENT)
         display_sub.setsockopt(zmq.RCVHWM, 1000)
 
+        # Socket 4: Teensy command log (TeensyCommand + SyncHeartbeat)
+        sync_sub = ctx.socket(zmq.SUB)
+        sync_sub.setsockopt(zmq.LINGER, 0)
+        sync_sub.connect(self._zmq_config.sync_event_address)
+        sync_sub.subscribe(TOPIC_EVENT)
+        sync_sub.setsockopt(zmq.RCVHWM, 1000)
+
         poller = zmq.Poller()
         poller.register(event_sub, zmq.POLLIN)
         poller.register(state_sub, zmq.POLLIN)
         poller.register(display_sub, zmq.POLLIN)
+        poller.register(sync_sub, zmq.POLLIN)
 
         if self._ready_event is not None:
             self._ready_event.set()
@@ -192,6 +214,7 @@ class DataLoggerProcess(multiprocessing.Process):
         handshake_seen = False
         event_handshake_seen = False
         display_seen = not self._display_expected
+        sync_seen = not self._sync_expected
         haptic_sample_count = 0
         last_error_log_time = 0.0
 
@@ -217,6 +240,7 @@ class DataLoggerProcess(multiprocessing.Process):
                                 self._subscribed_event is not None
                                 and not handshake_seen
                                 and display_seen
+                                and sync_seen
                             ):
                                 self._subscribed_event.set()
                                 handshake_seen = True
@@ -239,11 +263,26 @@ class DataLoggerProcess(multiprocessing.Process):
                                             display_file.write(pline)
                                 except Exception:
                                     logger.exception("Error writing pending display flip")
+                            # Same for the sync process's own socket.
+                            while teensy_file is not None:
+                                try:
+                                    _t, pending = sync_sub.recv_multipart(zmq.NOBLOCK)
+                                except zmq.Again:
+                                    break
+                                try:
+                                    pmsg = msgpack.unpackb(pending, raw=False)
+                                    if pmsg.get("__msg_type__") == "TeensyCommand":
+                                        pline = self._format_teensy_command(pmsg)
+                                        if pline is not None:
+                                            teensy_file.write(pline)
+                                except Exception:
+                                    logger.exception("Error writing pending teensy command")
                             self._close_all(
                                 events_file, haptic_file,
-                                trials_file, params_file, display_file,
+                                trials_file, params_file, display_file, teensy_file,
                             )
                             display_file = None
+                            teensy_file = None
                             events_file = None
                             haptic_file = None
                             trials_file = None
@@ -291,6 +330,7 @@ class DataLoggerProcess(multiprocessing.Process):
                         event_handshake_seen
                         and self._subscribed_event is not None
                         and not handshake_seen
+                        and sync_seen
                     ):
                         self._subscribed_event.set()
                         handshake_seen = True
@@ -310,6 +350,35 @@ class DataLoggerProcess(multiprocessing.Process):
                             logger.exception("Error writing display flip")
                             last_error_log_time = now
 
+                # Handle Teensy command messages
+                if sync_sub in socks:
+                    _topic, payload = sync_sub.recv_multipart(zmq.NOBLOCK)
+                    # Any message proves the sync subscription is live.
+                    sync_seen = True
+                    if (
+                        event_handshake_seen
+                        and self._subscribed_event is not None
+                        and not handshake_seen
+                        and display_seen
+                    ):
+                        self._subscribed_event.set()
+                        handshake_seen = True
+                    try:
+                        msg = msgpack.unpackb(payload, raw=False)
+                        if (
+                            msg.get("__msg_type__") == "TeensyCommand"
+                            and recording
+                            and teensy_file is not None
+                        ):
+                            line = self._format_teensy_command(msg)
+                            if line is not None:
+                                teensy_file.write(line)
+                    except Exception:
+                        now = time.monotonic()
+                        if now - last_error_log_time > self._ERROR_LOG_INTERVAL_S:
+                            logger.exception("Error writing teensy command")
+                            last_error_log_time = now
+
                 # Handle haptic state messages
                 if state_sub in socks and recording and haptic_file is not None:
                     _topic, payload = state_sub.recv_multipart(zmq.NOBLOCK)
@@ -326,6 +395,7 @@ class DataLoggerProcess(multiprocessing.Process):
         finally:
             self._close_all(
                 events_file, haptic_file, trials_file, params_file, display_file,
+                teensy_file,
             )
             if recording:
                 self._write_haptic_sidecar(
@@ -334,6 +404,7 @@ class DataLoggerProcess(multiprocessing.Process):
             event_sub.close()
             state_sub.close()
             display_sub.close()
+            sync_sub.close()
             ctx.term()
 
     @staticmethod
@@ -404,6 +475,31 @@ class DataLoggerProcess(multiprocessing.Process):
                 f"{msg['command_timestamp']}\t{photodiode}\t{changes}\n"
             )
         except (KeyError, TypeError, ValueError):
+            return None
+
+    @staticmethod
+    def _open_teensy_file(teensy_path: Path) -> TextIO:
+        """Open the Teensy command TSV file for writing.
+
+        Writes the TSV header line on open.
+        """
+        teensy_file: TextIO = teensy_path.open("w", newline="", buffering=1)
+        teensy_file.write("timestamp_s\tsequence\tcommand\n")
+        return teensy_file
+
+    @staticmethod
+    def _format_teensy_command(msg: dict[str, Any]) -> str | None:
+        """Format a TeensyCommand message dict as a TSV line.
+
+        Returns None if required fields are missing.
+
+        Columns: timestamp_s, sequence, command (the serial line without
+        its newline).
+        """
+        try:
+            command = str(msg["command"]).replace("\t", " ").replace("\r", " ").replace("\n", " ")
+            return f"{msg['timestamp']}\t{msg['sequence']}\t{command}\n"
+        except (KeyError, TypeError):
             return None
 
     @staticmethod

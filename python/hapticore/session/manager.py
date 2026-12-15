@@ -738,6 +738,7 @@ class SessionManager:
             haptic_state_address=make_ipc_address("hc_state"),
             haptic_command_address=make_ipc_address("hc_cmd"),
             display_event_address=make_ipc_address("hc_disp"),
+            sync_event_address=make_ipc_address("hc_sync"),
         )
         if self._config.haptic.backend == "dhd":
             zmq_cfg = zmq_cfg.model_copy(update={
@@ -909,6 +910,7 @@ class SessionManager:
             subscribed_event=subscribed_event,
             log_dir=self._log_dir(),
             display_expected=self._config.display.backend == "psychopy",
+            sync_expected=self._config.sync.backend == "teensy",
         )
         self._data_logger_proc = proc
         self._data_logger_started = False

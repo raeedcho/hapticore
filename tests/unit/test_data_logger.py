@@ -1802,13 +1802,14 @@ class TestLoggerSyncStream:
             TOPIC_EVENT,
             TOPIC_SESSION,
             SessionControl,
+            SyncHeartbeat,
             TeensyCommand,
             serialize,
         )
 
         (tmp_path / "behavior").mkdir()
         proc, ready, _sub, ctx, event_pub, sync_pub = _make_sync_logger(
-            tmp_path, "drain", sync_expected=False,
+            tmp_path, "drain", sync_expected=True,
         )
         stop = serialize(
             SessionControl(timestamp=0.0, action="stop_recording", params={}),
@@ -1820,9 +1821,14 @@ class TestLoggerSyncStream:
         try:
             proc.start()
             assert ready.wait(10.0)
+            # sync_expected=True: subscribed_event needs a sync message plus
+            # an event-bus handshake, so it proves both subscriptions are live.
             _wait_for(
                 _sub.is_set, "both sockets live",
                 lambda: (
+                    sync_pub.publish(
+                        TOPIC_EVENT, serialize(SyncHeartbeat(timestamp=0.0)),
+                    ),
                     event_pub.publish(
                         TOPIC_SESSION,
                         serialize(SessionControl(

@@ -297,8 +297,8 @@ class DataLoggerProcess(multiprocessing.Process):
                             )
                             # Everything published on the event bus before
                             # stop_recording has been handled (single ordered
-                            # publisher); pending display flips were drained
-                            # above.
+                            # publisher); pending display flips and Teensy
+                            # records were drained above.
                             break
 
                     elif recording and events_file is not None:

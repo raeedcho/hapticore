@@ -410,6 +410,36 @@ class TestSessionManagerDataLoggerIntegration:
                 mgr._config = config
                 mgr.stop()
 
+    @pytest.mark.parametrize(
+        ("backend", "expected"), [("mock", False), ("teensy", True)],
+    )
+    def test_sync_expected_flag_follows_sync_backend(
+        self, tmp_path: Path, backend: str, expected: bool,
+    ) -> None:
+        from hapticore.core.config import SyncConfig
+        from hapticore.session import SessionManager
+
+        config = self._minimal_config(tmp_path, data_logging_enabled=True)
+        fake_proc, make_and_capture = self._make_ready_proc_mock()
+
+        with patch(
+            "hapticore.session.manager.DataLoggerProcess",
+            side_effect=make_and_capture,
+        ) as mock_cls:
+            mgr = SessionManager(config)
+            mgr.start()
+            try:
+                # Switch the backend only for the logger start, so no real
+                # SyncProcess is launched.
+                mgr._config = mgr._config.model_copy(
+                    update={"sync": SyncConfig(backend=backend)},
+                )
+                mgr.start_recording()
+                assert mock_cls.call_args.kwargs["sync_expected"] is expected
+            finally:
+                mgr._config = config
+                mgr.stop()
+
     def test_data_logger_not_started_when_disabled(self, tmp_path: Path) -> None:
         from hapticore.session import SessionManager
 
@@ -1603,3 +1633,233 @@ class TestLoggerDisplayStream:
             event_pub.close()
             display_pub.close()
             ctx.term()
+
+
+def _make_sync_logger(
+    tmp_path: Path, tag: str, *, sync_expected: bool,
+) -> tuple[Any, Any, Any, Any, Any, Any]:
+    """A real logger with a sync PUB socket. Returns
+    (proc, ready, subscribed, ctx, event_pub, sync_pub)."""
+    import multiprocessing
+
+    import zmq
+
+    from hapticore.core.config import ZMQConfig
+    from hapticore.core.messaging import EventPublisher, make_ipc_address
+
+    zmq_config = ZMQConfig(
+        event_pub_address=make_ipc_address(f"dl_{tag}_evt"),
+        haptic_state_address=make_ipc_address(f"dl_{tag}_state"),
+        display_event_address=make_ipc_address(f"dl_{tag}_disp"),
+        sync_event_address=make_ipc_address(f"dl_{tag}_sync"),
+    )
+    ready = multiprocessing.Event()
+    subscribed = multiprocessing.Event()
+    ctx = zmq.Context()
+    event_pub = EventPublisher(ctx, zmq_config.event_pub_address)
+    sync_pub = EventPublisher(ctx, zmq_config.sync_event_address)
+    proc = DataLoggerProcess(
+        tmp_path, "s", zmq_config, ready_event=ready, subscribed_event=subscribed,
+        sync_expected=sync_expected,
+    )
+    return proc, ready, subscribed, ctx, event_pub, sync_pub
+
+
+class TestLoggerSyncStream:
+    def _finish(self, proc: Any, ctx: Any, *pubs: Any) -> None:
+        proc.request_shutdown()
+        proc.join(5.0)
+        if proc.is_alive():
+            proc.terminate()
+        for pub in pubs:
+            pub.close()
+        ctx.term()
+
+    def test_records_logged_in_order_heartbeats_ignored(self, tmp_path: Path) -> None:
+        from hapticore.core.messages import (
+            TOPIC_EVENT,
+            SyncHeartbeat,
+            TeensyCommand,
+            serialize,
+        )
+
+        (tmp_path / "behavior").mkdir()
+        proc, ready, _sub, ctx, event_pub, sync_pub = _make_sync_logger(
+            tmp_path, "order", sync_expected=True,
+        )
+        path = tmp_path / "behavior" / "s_teensy.tsv"
+        beat = serialize(SyncHeartbeat(timestamp=1.0))
+        cmds = [
+            serialize(TeensyCommand(timestamp=2.0 + i, sequence=i, command=c))
+            for i, c in enumerate(["S1", "E20", "R100"])
+        ]
+
+        try:
+            proc.start()
+            assert ready.wait(10.0)
+            # subscribed_event needs a sync message plus an event-bus
+            # handshake, so it proves the sync subscription is live.
+            from hapticore.core.messages import TOPIC_SESSION, SessionControl
+
+            handshake = serialize(
+                SessionControl(timestamp=0.0, action="logger_handshake", params={}),
+            )
+            _wait_for(
+                _sub.is_set, "sync subscription live",
+                lambda: (
+                    sync_pub.publish(TOPIC_EVENT, beat),
+                    event_pub.publish(TOPIC_SESSION, handshake),
+                ),
+            )
+            for payload in cmds:
+                sync_pub.publish(TOPIC_EVENT, payload)
+                sync_pub.publish(TOPIC_EVENT, beat)
+            _wait_for(
+                lambda: len(path.read_text().splitlines()) >= 4, "three records",
+            )
+        finally:
+            self._finish(proc, ctx, event_pub, sync_pub)
+        lines = path.read_text().splitlines()
+        assert lines == [
+            "timestamp_s\tsequence\tcommand",
+            "2.0\t0\tS1", "3.0\t1\tE20", "4.0\t2\tR100",
+        ]
+
+    def test_subscribed_waits_for_sync_message_when_expected(
+        self, tmp_path: Path,
+    ) -> None:
+        import time
+
+        from hapticore.core.messages import (
+            TOPIC_EVENT,
+            TOPIC_SESSION,
+            SessionControl,
+            SyncHeartbeat,
+            TrialEvent,
+            serialize,
+        )
+
+        (tmp_path / "behavior").mkdir()
+        proc, ready, subscribed, ctx, event_pub, sync_pub = _make_sync_logger(
+            tmp_path, "swait", sync_expected=True,
+        )
+        handshake = serialize(
+            SessionControl(timestamp=0.0, action="logger_handshake", params={}),
+        )
+        probe = serialize(
+            TrialEvent(timestamp=1.0, event_name="probe", event_code=0,
+                       trial_number=0, data={}),
+        )
+        events_path = tmp_path / "behavior" / "s_events.tsv"
+        try:
+            proc.start()
+            assert ready.wait(10.0)
+            _wait_for(
+                lambda: "probe" in events_path.read_text(),
+                "event-bus handshake to be processed",
+                lambda: (
+                    event_pub.publish(TOPIC_SESSION, handshake),
+                    event_pub.publish(TOPIC_EVENT, probe),
+                ),
+            )
+            event_pub.publish(TOPIC_SESSION, handshake)
+            time.sleep(0.3)
+            assert not subscribed.is_set()
+            _wait_for(
+                subscribed.is_set, "subscribed_event after sync message",
+                lambda: (
+                    event_pub.publish(TOPIC_SESSION, handshake),
+                    sync_pub.publish(
+                        TOPIC_EVENT, serialize(SyncHeartbeat(timestamp=1.0)),
+                    ),
+                ),
+            )
+        finally:
+            self._finish(proc, ctx, event_pub, sync_pub)
+
+    def test_subscribed_ignores_sync_when_not_expected(self, tmp_path: Path) -> None:
+        from hapticore.core.messages import TOPIC_SESSION, SessionControl, serialize
+
+        (tmp_path / "behavior").mkdir()
+        proc, ready, subscribed, ctx, event_pub, sync_pub = _make_sync_logger(
+            tmp_path, "nosync", sync_expected=False,
+        )
+        handshake = serialize(
+            SessionControl(timestamp=0.0, action="logger_handshake", params={}),
+        )
+        try:
+            proc.start()
+            assert ready.wait(10.0)
+            _wait_for(
+                subscribed.is_set, "subscribed_event after handshake",
+                lambda: event_pub.publish(TOPIC_SESSION, handshake),
+            )
+        finally:
+            self._finish(proc, ctx, event_pub, sync_pub)
+
+    def test_record_queued_before_stop_is_written(self, tmp_path: Path) -> None:
+        from hapticore.core.messages import (
+            TOPIC_EVENT,
+            TOPIC_SESSION,
+            SessionControl,
+            SyncHeartbeat,
+            TeensyCommand,
+            serialize,
+        )
+
+        (tmp_path / "behavior").mkdir()
+        proc, ready, _sub, ctx, event_pub, sync_pub = _make_sync_logger(
+            tmp_path, "drain", sync_expected=True,
+        )
+        stop = serialize(
+            SessionControl(timestamp=0.0, action="stop_recording", params={}),
+        )
+        records = [
+            serialize(TeensyCommand(timestamp=5.0 + i, sequence=i, command=f"E{i}"))
+            for i in range(50)
+        ]
+        try:
+            proc.start()
+            assert ready.wait(10.0)
+            # sync_expected=True: subscribed_event needs a sync message plus
+            # an event-bus handshake, so it proves both subscriptions are live.
+            _wait_for(
+                _sub.is_set, "both sockets live",
+                lambda: (
+                    sync_pub.publish(
+                        TOPIC_EVENT, serialize(SyncHeartbeat(timestamp=0.0)),
+                    ),
+                    event_pub.publish(
+                        TOPIC_SESSION,
+                        serialize(SessionControl(
+                            timestamp=0.0, action="logger_handshake", params={},
+                        )),
+                    ),
+                ),
+            )
+            # Publish the record and the stop back to back. The sync socket
+            # is separate from the bus, so the record is queued but not
+            # ordered against stop_recording; the logger must drain it.
+            for record in records:
+                sync_pub.publish(TOPIC_EVENT, record)
+            event_pub.publish(TOPIC_SESSION, stop)
+            _wait_for(lambda: not proc.is_alive(), "logger exit", None)
+        finally:
+            self._finish(proc, ctx, event_pub, sync_pub)
+        lines = (tmp_path / "behavior" / "s_teensy.tsv").read_text().splitlines()
+        assert lines == ["timestamp_s\tsequence\tcommand"] + [
+            f"{5.0 + i}\t{i}\tE{i}" for i in range(50)
+        ]
+
+    def test_header_only_without_sync_process(self, tmp_path: Path) -> None:
+        (tmp_path / "behavior").mkdir()
+        proc, ready, _sub, ctx, event_pub, sync_pub = _make_sync_logger(
+            tmp_path, "hdr", sync_expected=False,
+        )
+        try:
+            proc.start()
+            assert ready.wait(10.0)
+        finally:
+            self._finish(proc, ctx, event_pub, sync_pub)
+        text = (tmp_path / "behavior" / "s_teensy.tsv").read_text()
+        assert text == "timestamp_s\tsequence\tcommand\n"

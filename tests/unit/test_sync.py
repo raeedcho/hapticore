@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import time
+from typing import Any
 
 import msgpack
 import pytest
 
 from hapticore.core.interfaces import SyncInterface
-from hapticore.core.messages import TOPIC_SESSION, TOPIC_SYNC
+from hapticore.core.messages import TOPIC_EVENT, TOPIC_SESSION, TOPIC_SYNC
 from hapticore.core.messaging import EventBus, make_ipc_address
 from hapticore.sync import protocol
 from hapticore.sync.teensy_serial import TeensySerialClient
@@ -440,6 +441,20 @@ class _FakeSerialModuleForProcess:
             self.closed = True
 
 
+class _FakePublisher:
+    """Stands in for EventPublisher: records (topic, decoded message)."""
+
+    def __init__(self) -> None:
+        self.published: list[tuple[bytes, dict[str, object]]] = []
+
+    def publish(self, topic: bytes, message: bytes) -> None:
+        self.published.append((topic, msgpack.unpackb(message, raw=False)))
+
+    @property
+    def commands(self) -> list[dict[str, object]]:
+        return [m for _t, m in self.published if m["__msg_type__"] == "TeensyCommand"]
+
+
 class TestSyncProcessHandlers:
     """Test the handler methods of SyncProcess in-process."""
 
@@ -474,7 +489,7 @@ class TestSyncProcessHandlers:
         assert isinstance(proc, SyncProcess)
         client, proto = self._make_client_and_protocol()
         msg = {"action": "send_event_code", "code": 77}
-        proc._handle_sync_command(client, proto, msg)
+        proc._handle_sync_command(client, _FakePublisher(), proto, msg)
         assert client._serial.writes == [b"E77\n"]  # type: ignore[union-attr]
 
     def test_handle_sync_command_reward(self) -> None:
@@ -484,7 +499,7 @@ class TestSyncProcessHandlers:
         assert isinstance(proc, SyncProcess)
         client, proto = self._make_client_and_protocol()
         msg = {"action": "deliver_reward", "duration_ms": 150}
-        proc._handle_sync_command(client, proto, msg)
+        proc._handle_sync_command(client, _FakePublisher(), proto, msg)
         assert client._serial.writes == [b"R150\n"]  # type: ignore[union-attr]
 
     def test_handle_sync_command_camera_rate(self) -> None:
@@ -494,7 +509,7 @@ class TestSyncProcessHandlers:
         assert isinstance(proc, SyncProcess)
         client, proto = self._make_client_and_protocol()
         msg = {"action": "set_camera_trigger_rate", "rate_hz": 60.0}
-        proc._handle_sync_command(client, proto, msg)
+        proc._handle_sync_command(client, _FakePublisher(), proto, msg)
         assert client._serial.writes == [b"C60\n"]  # type: ignore[union-attr]
 
     def test_handle_event_auto_emits_code(self) -> None:
@@ -512,7 +527,7 @@ class TestSyncProcessHandlers:
             "new_state": "reach",
             "previous_state": "iti",
         }
-        proc._handle_event(client, proto, msg)
+        proc._handle_event(client, _FakePublisher(), proto, msg)
         assert client._serial.writes == [b"E10\n"]  # type: ignore[union-attr]
 
     def test_handle_event_no_code_for_unmapped_state(self) -> None:
@@ -529,7 +544,7 @@ class TestSyncProcessHandlers:
             "__msg_type__": "StateTransition",
             "new_state": "iti",  # not in code_map
         }
-        proc._handle_event(client, proto, msg)
+        proc._handle_event(client, _FakePublisher(), proto, msg)
         assert client._serial.writes == []  # type: ignore[union-attr]
 
     def test_handle_event_ignores_non_state_transition(self) -> None:
@@ -540,7 +555,7 @@ class TestSyncProcessHandlers:
         client, proto = self._make_client_and_protocol()
 
         msg = {"__msg_type__": "TrialEvent", "new_state": "reach"}
-        proc._handle_event(client, proto, msg)
+        proc._handle_event(client, _FakePublisher(), proto, msg)
         assert client._serial.writes == []  # type: ignore[union-attr]
 
     def test_handle_session_control_start_sync(self) -> None:
@@ -551,7 +566,7 @@ class TestSyncProcessHandlers:
         client, proto = self._make_client_and_protocol()
 
         msg = {"__msg_type__": "SessionControl", "action": "start_sync"}
-        proc._handle_session_control(client, proto, msg)
+        proc._handle_session_control(client, _FakePublisher(), proto, msg)
         assert client._serial.writes == [b"S1\n"]  # type: ignore[union-attr]
 
     def test_handle_session_control_stop_sync(self) -> None:
@@ -562,7 +577,7 @@ class TestSyncProcessHandlers:
         client, proto = self._make_client_and_protocol()
 
         msg = {"__msg_type__": "SessionControl", "action": "stop_sync"}
-        proc._handle_session_control(client, proto, msg)
+        proc._handle_session_control(client, _FakePublisher(), proto, msg)
         assert client._serial.writes == [b"S0\n"]  # type: ignore[union-attr]
 
     def test_handle_session_control_start_camera_trigger(self) -> None:
@@ -573,7 +588,7 @@ class TestSyncProcessHandlers:
         client, proto = self._make_client_and_protocol()
 
         msg = {"__msg_type__": "SessionControl", "action": "start_camera_trigger"}
-        proc._handle_session_control(client, proto, msg)
+        proc._handle_session_control(client, _FakePublisher(), proto, msg)
         assert client._serial.writes == [b"T1\n"]  # type: ignore[union-attr]
 
     def test_handle_session_control_stop_camera_trigger(self) -> None:
@@ -584,7 +599,7 @@ class TestSyncProcessHandlers:
         client, proto = self._make_client_and_protocol()
 
         msg = {"__msg_type__": "SessionControl", "action": "stop_camera_trigger"}
-        proc._handle_session_control(client, proto, msg)
+        proc._handle_session_control(client, _FakePublisher(), proto, msg)
         assert client._serial.writes == [b"T0\n"]  # type: ignore[union-attr]
 
     def test_handle_session_control_ignores_recording_actions(self) -> None:
@@ -596,7 +611,7 @@ class TestSyncProcessHandlers:
 
         for action in ("start_recording", "stop_recording"):
             msg = {"__msg_type__": "SessionControl", "action": action}
-            proc._handle_session_control(client, proto, msg)
+            proc._handle_session_control(client, _FakePublisher(), proto, msg)
 
         assert client._serial.writes == []  # type: ignore[union-attr]
 
@@ -608,7 +623,7 @@ class TestSyncProcessHandlers:
         client, proto = self._make_client_and_protocol()
 
         msg = {"__msg_type__": "HapticState", "action": "start_sync"}
-        proc._handle_session_control(client, proto, msg)
+        proc._handle_session_control(client, _FakePublisher(), proto, msg)
         assert client._serial.writes == []  # type: ignore[union-attr]
 
 
@@ -642,3 +657,205 @@ class TestSyncProcessConstruction:
         # Should not raise; ready_event defaults to None.
         proc = SyncProcess(sync_cfg, zmq_cfg)
         assert proc._ready_event is None
+
+
+# ---------------------------------------------------------------------------
+# TeensyCommand logging
+# ---------------------------------------------------------------------------
+
+
+class TestSyncProcessCommandRecords:
+    """Every serial write produces exactly one TeensyCommand."""
+
+    def _make(self) -> tuple[Any, Any, Any, _FakePublisher]:
+        from hapticore.core.config import EventCodeMap, SyncConfig, ZMQConfig
+        from hapticore.sync import protocol as proto
+        from hapticore.sync.sync_process import SyncProcess
+        from hapticore.sync.teensy_serial import TeensySerialClient
+
+        sync_cfg = SyncConfig(
+            backend="teensy",
+            code_map=EventCodeMap(state_codes={"reach": 10}),
+        )
+        proc = SyncProcess(sync_cfg, ZMQConfig())
+        client = TeensySerialClient(
+            port="/dev/ttyACM0", baud=115200,
+            serial_module=_FakeSerialModuleForProcess(),  # type: ignore[arg-type]
+        )
+        client.open()
+        return proc, client, proto, _FakePublisher()
+
+    def test_each_handler_publishes_one_record_with_written_line(self) -> None:
+        proc, client, proto, pub = self._make()
+        before = time.monotonic()
+        proc._handle_sync_command(
+            client, pub, proto, {"action": "send_event_code", "code": 20},
+        )
+        proc._handle_sync_command(
+            client, pub, proto, {"action": "deliver_reward", "duration_ms": 100},
+        )
+        proc._handle_sync_command(
+            client, pub, proto, {"action": "set_camera_trigger_rate", "rate_hz": 60.0},
+        )
+        proc._handle_event(
+            client, pub, proto, {"__msg_type__": "StateTransition", "new_state": "reach"},
+        )
+        for action in ("start_sync", "stop_sync", "start_camera_trigger",
+                       "stop_camera_trigger"):
+            proc._handle_session_control(
+                client, pub, proto, {"__msg_type__": "SessionControl", "action": action},
+            )
+        after = time.monotonic()
+
+        writes = client._serial.writes
+        assert len(pub.commands) == len(writes) == 8
+        # Each record carries the line that was written, without its newline.
+        assert [c["command"] for c in pub.commands] == [
+            w.decode().rstrip("\n") for w in writes
+        ]
+        assert [c["command"] for c in pub.commands][:3] == ["E20", "R100", "C60"]
+        assert [c["command"] for c in pub.commands][3:] == [
+            "E10", "S1", "S0", "T1", "T0",
+        ]
+        for c in pub.commands:
+            assert before <= c["timestamp"] <= after  # type: ignore[operator]
+
+    def test_sequence_increments_across_writes(self) -> None:
+        proc, client, proto, pub = self._make()
+        proc._handle_sync_command(
+            client, pub, proto, {"action": "send_event_code", "code": 1},
+        )
+        proc._handle_session_control(
+            client, pub, proto, {"__msg_type__": "SessionControl", "action": "start_sync"},
+        )
+        proc._handle_sync_command(
+            client, pub, proto, {"action": "send_event_code", "code": 2},
+        )
+        assert [c["sequence"] for c in pub.commands] == [0, 1, 2]
+
+    def test_failed_write_produces_no_record(self) -> None:
+        proc, client, proto, pub = self._make()
+
+        def boom(data: bytes) -> None:
+            raise OSError("port died")
+
+        good_write = client.write
+        client.write = boom
+        with pytest.raises(OSError, match="port died"):
+            proc._handle_sync_command(
+                client, pub, proto, {"action": "send_event_code", "code": 5},
+            )
+        assert pub.commands == []
+        # The failed write must not consume a sequence number.
+        client.write = good_write
+        proc._handle_sync_command(
+            client, pub, proto, {"action": "send_event_code", "code": 6},
+        )
+        assert [(c["sequence"], c["command"]) for c in pub.commands] == [(0, "E6")]
+
+
+# ---------------------------------------------------------------------------
+# Process-level: real SyncProcess against a pseudo-terminal
+# ---------------------------------------------------------------------------
+
+
+class TestSyncProcessOverPty:
+    def test_heartbeats_and_command_records(self) -> None:
+        import multiprocessing
+        import os
+        import select
+
+        import zmq
+
+        from hapticore.core.config import SyncConfig, TeensyConfig, ZMQConfig
+        from hapticore.core.messages import SessionControl, serialize
+        from hapticore.core.messaging import EventPublisher
+        from hapticore.sync.sync_process import SyncProcess
+
+        master, slave = os.openpty()
+        zmq_cfg = ZMQConfig(
+            event_pub_address=make_ipc_address("sp_evt"),
+            sync_event_address=make_ipc_address("sp_sync"),
+        )
+        ctx = zmq.Context()
+        bus = EventPublisher(ctx, zmq_cfg.event_pub_address)
+        ready = multiprocessing.Event()
+        proc = SyncProcess(
+            SyncConfig(
+                backend="teensy",
+                teensy=TeensyConfig(port=os.ttyname(slave)),
+            ),
+            zmq_cfg,
+            ready_event=ready,
+        )
+        sub = ctx.socket(zmq.SUB)
+        sub.setsockopt(zmq.LINGER, 0)
+        sub.connect(zmq_cfg.sync_event_address)
+        sub.subscribe(TOPIC_EVENT)
+
+        records: list[dict[str, Any]] = []
+        beats = 0
+
+        def pump(timeout_ms: int = 20) -> None:
+            nonlocal beats
+            while sub.poll(timeout_ms):
+                _t, payload = sub.recv_multipart()
+                msg = msgpack.unpackb(payload, raw=False)
+                if msg["__msg_type__"] == "SyncHeartbeat":
+                    beats += 1
+                elif msg["__msg_type__"] == "TeensyCommand":
+                    records.append(msg)
+                timeout_ms = 0
+
+        def wait_until(cond: Any, what: str, republish: Any = None) -> None:
+            deadline = time.monotonic() + 15.0
+            while not cond():
+                assert time.monotonic() < deadline, f"timed out waiting for {what}"
+                if republish is not None:
+                    republish()
+                pump()
+
+        def commands() -> list[str]:
+            return [r["command"] for r in records]
+
+        start_sync = serialize(
+            SessionControl(timestamp=0.0, action="start_sync", params={}),
+        )
+        sent = b""
+        try:
+            proc.start()
+            assert ready.wait(15.0)
+            wait_until(lambda: beats >= 2, "heartbeats")
+            # PUB/SUB drops what is sent before the subscription is live, so
+            # republish until the S1 record proves the bus subscription.
+            wait_until(
+                lambda: "S1" in commands(), "S1 record",
+                lambda: bus.publish(TOPIC_SESSION, start_sync),
+            )
+            n_before = len(records)
+            bus.publish(
+                TOPIC_SYNC,
+                msgpack.packb({"action": "send_event_code", "code": 20}),
+            )
+            wait_until(lambda: "E20" in commands(), "E20 record")
+            pump(200)  # let any duplicate arrive
+            assert commands().count("E20") == 1
+            assert len(records) > n_before
+            seqs = [r["sequence"] for r in records]
+            assert seqs == list(range(len(seqs)))
+
+            deadline = time.monotonic() + 5.0
+            while b"E20\n" not in sent and time.monotonic() < deadline:
+                if select.select([master], [], [], 0.1)[0]:
+                    sent += os.read(master, 1024)
+            assert b"E20\n" in sent
+        finally:
+            proc.request_shutdown()
+            proc.join(10.0)
+            if proc.is_alive():
+                proc.terminate()
+            sub.close()
+            bus.close()
+            ctx.term()
+            os.close(master)
+            os.close(slave)

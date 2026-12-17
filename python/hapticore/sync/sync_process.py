@@ -13,7 +13,7 @@ hardware timers (ADR-013). This process only sends on/off commands.
 
 Every line written to the serial port goes through ``_write_command``,
 which publishes a ``TeensyCommand`` on ``sync_event_address`` right after
-the write returns; ``DataLoggerProcess`` records them in ``teensy.tsv``.
+the write returns; ``DataLoggerProcess`` records them in ``teensy_commands.tsv``.
 A ``SyncHeartbeat`` is published every 100 ms on the same socket.
 """
 

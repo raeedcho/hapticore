@@ -1687,7 +1687,7 @@ class TestLoggerSyncStream:
         proc, ready, _sub, ctx, event_pub, sync_pub = _make_sync_logger(
             tmp_path, "order", sync_expected=True,
         )
-        path = tmp_path / "behavior" / "s_teensy.tsv"
+        path = tmp_path / "behavior" / "s_teensy_commands.tsv"
         beat = serialize(SyncHeartbeat(timestamp=1.0))
         cmds = [
             serialize(TeensyCommand(timestamp=2.0 + i, sequence=i, command=c))
@@ -1846,7 +1846,7 @@ class TestLoggerSyncStream:
             _wait_for(lambda: not proc.is_alive(), "logger exit", None)
         finally:
             self._finish(proc, ctx, event_pub, sync_pub)
-        lines = (tmp_path / "behavior" / "s_teensy.tsv").read_text().splitlines()
+        lines = (tmp_path / "behavior" / "s_teensy_commands.tsv").read_text().splitlines()
         assert lines == ["timestamp_s\tsequence\tcommand"] + [
             f"{5.0 + i}\t{i}\tE{i}" for i in range(50)
         ]
@@ -1861,5 +1861,5 @@ class TestLoggerSyncStream:
             assert ready.wait(10.0)
         finally:
             self._finish(proc, ctx, event_pub, sync_pub)
-        text = (tmp_path / "behavior" / "s_teensy.tsv").read_text()
+        text = (tmp_path / "behavior" / "s_teensy_commands.tsv").read_text()
         assert text == "timestamp_s\tsequence\tcommand\n"

@@ -191,7 +191,7 @@ class TeensyCommand:
 
     Published on ``sync_event_address`` with ``TOPIC_EVENT`` right after
     the write returns. DataLoggerProcess writes each one to
-    ``{prefix}_teensy.tsv``.
+    ``{prefix}_teensy_commands.tsv``.
 
     ``timestamp`` is ``time.monotonic()`` read as soon as the write
     returned (same clock as ``events.tsv``). ``sequence`` counts

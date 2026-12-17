@@ -6,7 +6,7 @@
 
 - **One logger per recording segment (CC-B.1, #129).** `SessionManager.start_recording()` starts a `DataLoggerProcess` for each segment, and `stop_recording()` stops it. Subscriptions no longer stay warm through test trials.
 - **Recording starts with the process.** The logger opens its files before signaling ready, so it doesn't depend on receiving `start_recording`, and a failure to create its files makes `start_recording()` raise. `stop_recording` still closes them.
-- **More files.** Besides `events.tsv` and the haptic binary, the logger writes `trials.tsv`, `params.tsv` (ADR-018), `display.tsv` (#221), and `teensy.tsv`. `events.tsv` holds only state transitions and trial events. `notes.tsv` is written by `SessionManager`, once per session.
+- **More files.** Besides `events.tsv` and the haptic binary, the logger writes `trials.tsv`, `params.tsv` (ADR-018), `display.tsv` (#221), and `teensy_commands.tsv`. `events.tsv` holds only state transitions and trial events. `notes.tsv` is written by `SessionManager`, once per session.
 - **Crash behavior.** TSV rows are flushed as they're written, and the logger, like every session process, shuts down through its normal path if its parent dies.
 
 ## Context

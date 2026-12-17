@@ -93,7 +93,7 @@ class DataLoggerProcess(multiprocessing.Process):
     - {session_id}_display.tsv: tab-separated log of display flips, one
       row per changed frame (flip_time_s, sequence, command_time_s,
       photodiode, changes as JSON)
-    - {session_id}_teensy.tsv: tab-separated log of every line
+    - {session_id}_teensy_commands.tsv: tab-separated log of every line
       ``SyncProcess`` wrote to the Teensy (timestamp_s, sequence,
       command); header only when the session has no ``SyncProcess``
     - {session_id}_haptic.bin: flat little-endian float64 binary
@@ -144,7 +144,7 @@ class DataLoggerProcess(multiprocessing.Process):
         trials_path = behavior_dir / f"{self._session_id}_trials.tsv"
         params_path = behavior_dir / f"{self._session_id}_params.tsv"
         display_path = behavior_dir / f"{self._session_id}_display.tsv"
-        teensy_path = behavior_dir / f"{self._session_id}_teensy.tsv"
+        teensy_path = behavior_dir / f"{self._session_id}_teensy_commands.tsv"
 
         # Open all files before signaling ready. On failure the process
         # exits without setting ready_event, so start_recording() raises.

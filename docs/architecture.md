@@ -117,7 +117,7 @@ The 1 Hz sync uses one Teensy output pin split to both recording systems with a 
 - `E<code>` — emit a behavioral event code (8-bit parallel, per ADR-014)
 - `R<duration_ms>` — pulse reward TTL for specified duration; ignored while a reward is already in progress
 
-Every line `SyncProcess` writes, including the `S0` and `T0` it sends on shutdown, goes through one write method. Right after the write returns, it publishes a `TeensyCommand` (`timestamp` from `time.monotonic()`, a `sequence` counter from 0 so gaps reveal dropped messages, and the `command` without its newline) on the `b"event"` topic of a dedicated `sync_event_address` PUB socket, plus a `SyncHeartbeat` every 100 ms so subscribers can prove the subscription is live. `DataLoggerProcess` writes each `TeensyCommand` to `{prefix}_teensy.tsv`; heartbeats are never written. Offline alignment matches each `E` line to its strobe in the neural recording. A session without a `SyncProcess` (mock sync) gets a header-only file.
+Every line `SyncProcess` writes, including the `S0` and `T0` it sends on shutdown, goes through one write method. Right after the write returns, it publishes a `TeensyCommand` (`timestamp` from `time.monotonic()`, a `sequence` counter from 0 so gaps reveal dropped messages, and the `command` without its newline) on the `b"event"` topic of a dedicated `sync_event_address` PUB socket, plus a `SyncHeartbeat` every 100 ms so subscribers can prove the subscription is live. `DataLoggerProcess` writes each `TeensyCommand` to `{prefix}_teensy_commands.tsv`; heartbeats are never written. Offline alignment matches each `E` line to its strobe in the neural recording. A session without a `SyncProcess` (mock sync) gets a header-only file.
 
 #### Firmware location
  
@@ -221,23 +221,23 @@ Offline alignment extracts sync edges from each system (emitted by the Teensy sy
 
 ```
 {recording.save_dir}/sub-{subject}/ses-{YYYYMMDD}_{NNN}/
-├── session_receipt.json      # timing, config snapshot, segment list, trial summary; parameter changes are in each segment's *_params.tsv
-├── notes.tsv                 # experimenter notes (timestamp_s, time_utc, trial_number, segment, text), written by SessionManager
-├── logs/                     # one file per process: main.log, display.log, sync.log, ripple.log, data_logger.log, status_dashboard.log, workspace_mirror.log
-└── {segment}/                # seg-001, seg-002, … or a custom label
-    ├── segment_receipt.json  # config snapshot, trial summary, and recording settings for this segment
+├── session_receipt.json                # timing, config snapshot, segment list, trial summary; parameter changes are in each segment's *_params.tsv
+├── notes.tsv                           # experimenter notes (timestamp_s, time_utc, trial_number, segment, text), written by SessionManager
+├── logs/                               # one file per process: main.log, display.log, sync.log, ripple.log, data_logger.log, status_dashboard.log, workspace_mirror.log
+└── {segment}/                          # seg-001, seg-002, … or a custom label
+    ├── segment_receipt.json            # config snapshot, trial summary, and recording settings for this segment
     ├── behavior/
-    │   ├── *_events.tsv      # all state transitions and events
-    │   ├── *_trials.tsv      # per-trial summary, including the parameter values each trial used
-    │   ├── *_params.tsv      # applied parameter changes (timestamp, first trial using the new value, param, old/new value as JSON)
-    │   ├── *_display.tsv     # one row per changed display frame (flip time, sequence, command time, photodiode state, changes as JSON)
-    │   ├── *_teensy.tsv      # one row per line written to the Teensy (time, sequence, command); header only with mock sync
-    │   ├── *_haptic.bin      # high-rate haptic state (float64)
-    │   └── *_haptic.json     # haptic binary sidecar (columns, dtype, sample count)
+    │   ├── *_events.tsv                # all state transitions and events
+    │   ├── *_trials.tsv                # per-trial summary, including the parameter values each trial used
+    │   ├── *_params.tsv                # applied parameter changes (timestamp, first trial using the new value, param, old/new value as JSON)
+    │   ├── *_display.tsv               # one row per changed display frame (flip time, sequence, command time, photodiode state, changes as JSON)
+    │   ├── *_teensy_commands.tsv       # one row per line written to the Teensy (time, sequence, command); header only with mock sync
+    │   ├── *_haptic.bin                # high-rate haptic state (float64)
+    │   └── *_haptic.json               # haptic binary sidecar (columns, dtype, sample count)
     ├── neural/
-    │   ├── ripple/           # Trellis NEV/NS* files (created when Ripple is configured)
-    │   └── spikeglx/         # SpikeGLX binary files (planned)
-    └── sync/                 # extracted sync edges, *_sync_edges.tsv (planned)
+    │   ├── ripple/                     # Trellis NEV/NS* files (created when Ripple is configured)
+    │   └── spikeglx/                   # SpikeGLX binary files (planned)
+    └── sync/                           # extracted sync edges, *_sync_edges.tsv (planned)
 ```
 
 `save_dir` must be a local disk: the main process writes `logs/main.log` synchronously on the Control Center's tick thread. Files record `hapticore.*` loggers at DEBUG and all other loggers at WARNING; the console shows INFO and above. Each line carries the UTC time, the process's `time.monotonic()` value, level, process name, logger name, and message. Each file has a single writer (the per-segment `DataLoggerProcess` instances run one after another and append to `data_logger.log`). Logs are not rotated. Output that bypasses Python logging (PsychoPy, Qt, OpenGL drivers, xipppy, the C++ server) is not captured.

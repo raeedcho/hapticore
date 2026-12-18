@@ -518,6 +518,106 @@ class TestSyncProcessHandlers:
         proc._handle_sync_command(client, _FakePublisher(), proto, msg)
         assert client._serial.writes == [b"C60\n"]  # type: ignore[union-attr]
 
+    def test_handle_session_control_start_sync(self) -> None:
+        from hapticore.sync.sync_process import SyncProcess
+
+        proc = self._make_process()
+        assert isinstance(proc, SyncProcess)
+        client, proto = self._make_client_and_protocol()
+
+        msg = {"__msg_type__": "SessionControl", "action": "start_sync"}
+        proc._handle_session_control(client, _FakePublisher(), proto, msg)
+        assert client._serial.writes == [b"S1\n"]  # type: ignore[union-attr]
+
+    def test_handle_session_control_stop_sync(self) -> None:
+        from hapticore.sync.sync_process import SyncProcess
+
+        proc = self._make_process()
+        assert isinstance(proc, SyncProcess)
+        client, proto = self._make_client_and_protocol()
+
+        msg = {"__msg_type__": "SessionControl", "action": "stop_sync"}
+        proc._handle_session_control(client, _FakePublisher(), proto, msg)
+        assert client._serial.writes == [b"S0\n"]  # type: ignore[union-attr]
+
+    def test_handle_session_control_start_camera_trigger(self) -> None:
+        from hapticore.sync.sync_process import SyncProcess
+
+        proc = self._make_process()
+        assert isinstance(proc, SyncProcess)
+        client, proto = self._make_client_and_protocol()
+
+        msg = {"__msg_type__": "SessionControl", "action": "start_camera_trigger"}
+        proc._handle_session_control(client, _FakePublisher(), proto, msg)
+        assert client._serial.writes == [b"T1\n"]  # type: ignore[union-attr]
+
+    def test_handle_session_control_stop_camera_trigger(self) -> None:
+        from hapticore.sync.sync_process import SyncProcess
+
+        proc = self._make_process()
+        assert isinstance(proc, SyncProcess)
+        client, proto = self._make_client_and_protocol()
+
+        msg = {"__msg_type__": "SessionControl", "action": "stop_camera_trigger"}
+        proc._handle_session_control(client, _FakePublisher(), proto, msg)
+        assert client._serial.writes == [b"T0\n"]  # type: ignore[union-attr]
+
+    def test_handle_session_control_ignores_recording_actions(self) -> None:
+        from hapticore.sync.sync_process import SyncProcess
+
+        proc = self._make_process()
+        assert isinstance(proc, SyncProcess)
+        client, proto = self._make_client_and_protocol()
+
+        for action in ("start_recording", "stop_recording"):
+            msg = {"__msg_type__": "SessionControl", "action": action}
+            proc._handle_session_control(client, _FakePublisher(), proto, msg)
+
+        assert client._serial.writes == []  # type: ignore[union-attr]
+
+    def test_handle_session_control_ignores_non_session_control(self) -> None:
+        from hapticore.sync.sync_process import SyncProcess
+
+        proc = self._make_process()
+        assert isinstance(proc, SyncProcess)
+        client, proto = self._make_client_and_protocol()
+
+        msg = {"__msg_type__": "HapticState", "action": "start_sync"}
+        proc._handle_session_control(client, _FakePublisher(), proto, msg)
+        assert client._serial.writes == []  # type: ignore[union-attr]
+
+
+class TestSyncProcessConstruction:
+    def test_raises_on_wrong_transport(self) -> None:
+        from hapticore.core.config import SyncConfig, ZMQConfig
+        from hapticore.sync.sync_process import SyncProcess
+
+        sync_cfg = SyncConfig(backend="mock")
+        zmq_cfg = ZMQConfig()
+        with pytest.raises(ValueError, match="backend='teensy'"):
+            SyncProcess(sync_cfg, zmq_cfg)
+
+    def test_request_shutdown_sets_event(self) -> None:
+        from hapticore.core.config import SyncConfig, ZMQConfig
+        from hapticore.sync.sync_process import SyncProcess
+
+        sync_cfg = SyncConfig(backend="teensy")
+        zmq_cfg = ZMQConfig()
+        proc = SyncProcess(sync_cfg, zmq_cfg)
+        assert not proc._shutdown.is_set()
+        proc.request_shutdown()
+        assert proc._shutdown.is_set()
+
+    def test_ready_event_is_optional(self) -> None:
+        from hapticore.core.config import SyncConfig, ZMQConfig
+        from hapticore.sync.sync_process import SyncProcess
+
+        sync_cfg = SyncConfig(backend="teensy")
+        zmq_cfg = ZMQConfig()
+        # Should not raise; ready_event defaults to None.
+        proc = SyncProcess(sync_cfg, zmq_cfg)
+        assert proc._ready_event is None
+
 
 # ---------------------------------------------------------------------------
 # TeensyCommand logging

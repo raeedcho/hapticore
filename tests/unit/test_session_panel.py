@@ -400,9 +400,8 @@ class TestStartupFeedback:
             panel.start_session(minimal_config)
         assert notices == ["calibrating", "", ""]  # "" on change, then the final reset
         assert pump.call_count == 5
-        from PyQt6.QtCore import QEventLoop
         for call in pump.call_args_list:
-            assert call.args == (QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents,)
+            assert call.args == ()
 
     def test_close_ignored_while_starting(
         self, qapp: QApplication, minimal_config: ExperimentConfig,
@@ -418,3 +417,126 @@ class TestStartupFeedback:
         event2 = QCloseEvent()
         window.closeEvent(event2)
         assert event2.isAccepted()
+
+
+class TestStartupInputBlocking:
+    def test_filter_installed_during_start_and_removed_after_success(
+        self, qapp: QApplication, minimal_config: ExperimentConfig,
+    ) -> None:
+        from hapticore.control import session_panel as sp
+
+        panel = SessionPanel()
+        seen: dict[str, bool] = {}
+        real_install = QApplication.installEventFilter
+        real_remove = QApplication.removeEventFilter
+        installed: list[object] = []
+
+        def install(self_: QApplication, obj: object) -> None:
+            installed.append(obj)
+            real_install(self_, obj)  # type: ignore[arg-type]
+
+        def remove(self_: QApplication, obj: object) -> None:
+            installed.remove(obj)
+            real_remove(self_, obj)  # type: ignore[arg-type]
+
+        real_start = SessionManager.start
+
+        def spy(self_: SessionManager, **kwargs: object) -> None:
+            seen["during"] = any(isinstance(o, sp._InputBlocker) for o in installed)  # noqa: SLF001
+            real_start(self_, **kwargs)  # type: ignore[arg-type]
+
+        try:
+            with patch.object(QApplication, "installEventFilter", install), patch.object(
+                QApplication, "removeEventFilter", remove,
+            ), patch.object(SessionManager, "start", spy):
+                panel.start_session(minimal_config)
+            assert seen["during"] is True
+            assert installed == []
+        finally:
+            panel.stop_session()
+
+    def test_filter_removed_after_failure(
+        self, qapp: QApplication, minimal_config: ExperimentConfig,
+    ) -> None:
+        from hapticore.control import session_panel as sp
+
+        panel = SessionPanel()
+        installed: list[object] = []
+        real_install = QApplication.installEventFilter
+        real_remove = QApplication.removeEventFilter
+
+        def install(self_: QApplication, obj: object) -> None:
+            installed.append(obj)
+            real_install(self_, obj)  # type: ignore[arg-type]
+
+        def remove(self_: QApplication, obj: object) -> None:
+            installed.remove(obj)
+            real_remove(self_, obj)  # type: ignore[arg-type]
+
+        seen: dict[str, bool] = {}
+
+        def boom(self_: SessionManager, **kwargs: object) -> None:
+            seen["during"] = any(isinstance(o, sp._InputBlocker) for o in installed)  # noqa: SLF001
+            raise RuntimeError("boom")
+
+        with patch.object(QApplication, "installEventFilter", install), patch.object(
+            QApplication, "removeEventFilter", remove,
+        ), patch.object(SessionManager, "start", boom):
+            panel.start_session(minimal_config)
+        assert seen["during"] is True
+        assert installed == []
+
+    def test_blocker_consumes_input_and_passes_other_events(
+        self, qapp: QApplication,
+    ) -> None:
+        from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
+        from PyQt6.QtGui import QKeyEvent, QMouseEvent, QPaintEvent, QRegion, QWheelEvent
+
+        from hapticore.control.session_panel import _InputBlocker
+
+        blocker = _InputBlocker()
+        target = SessionPanel()
+        mouse = QMouseEvent(
+            QEvent.Type.MouseButtonPress, QPointF(1, 1), Qt.MouseButton.LeftButton,
+            Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+        )
+        key = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_A, Qt.KeyboardModifier.NoModifier)
+        wheel = QWheelEvent(
+            QPointF(1, 1), QPointF(1, 1), QPoint(0, 0), QPoint(0, 120),
+            Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.NoScrollPhase, False,
+        )
+        paint = QPaintEvent(QRegion(0, 0, 1, 1))
+        timer = QEvent(QEvent.Type.Timer)
+        assert blocker.eventFilter(target, mouse) is True
+        assert blocker.eventFilter(target, key) is True
+        assert blocker.eventFilter(target, wheel) is True
+        assert blocker.eventFilter(target, paint) is False
+        assert blocker.eventFilter(target, timer) is False
+
+    def test_input_sent_during_start_is_dropped(
+        self, qapp: QApplication, minimal_config: ExperimentConfig,
+    ) -> None:
+        from PyQt6.QtCore import QEvent, QPointF, Qt
+        from PyQt6.QtGui import QMouseEvent
+
+        panel = SessionPanel()
+        clicks: list[bool] = []
+        panel._start_trials_btn.clicked.connect(lambda *_: clicks.append(True))  # noqa: SLF001
+        panel._start_trials_btn.setEnabled(True)  # noqa: SLF001
+
+        def fake_start(self_: SessionManager, **kwargs: object) -> None:
+            btn = panel._start_trials_btn  # noqa: SLF001
+            pos = QPointF(btn.rect().center())
+            for t in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease):
+                QApplication.postEvent(btn, QMouseEvent(
+                    t, pos, Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton,
+                    Qt.KeyboardModifier.NoModifier,
+                ))
+            QApplication.processEvents()
+            raise RuntimeError("stop here")
+
+        with patch.object(SessionManager, "start", fake_start):
+            panel.start_session(minimal_config)
+        QApplication.processEvents()
+        assert clicks == []

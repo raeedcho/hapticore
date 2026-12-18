@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib
 import logging
 
-from PyQt6.QtCore import QEventLoop, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, QObject, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -22,6 +22,27 @@ from hapticore.tasks.controller import TaskController
 logger = logging.getLogger(__name__)
 
 STARTING_STATUS = "Starting session…"
+
+_INPUT_EVENT_TYPES = frozenset({
+    QEvent.Type.MouseButtonPress,
+    QEvent.Type.MouseButtonRelease,
+    QEvent.Type.MouseButtonDblClick,
+    QEvent.Type.MouseMove,
+    QEvent.Type.KeyPress,
+    QEvent.Type.KeyRelease,
+    QEvent.Type.Wheel,
+    QEvent.Type.TouchBegin,
+    QEvent.Type.TouchUpdate,
+    QEvent.Type.TouchEnd,
+    QEvent.Type.TouchCancel,
+})
+
+
+class _InputBlocker(QObject):
+    """Application-wide event filter that discards user input events."""
+
+    def eventFilter(self, a0: QObject | None, a1: QEvent | None) -> bool:  # noqa: N802
+        return a1 is not None and a1.type() in _INPUT_EVENT_TYPES
 
 
 class SessionPanel(QWidget):
@@ -105,19 +126,28 @@ class SessionPanel(QWidget):
 
         self._is_starting = True
         self._last_notice = ""
+        app = QApplication.instance()
+        blocker = _InputBlocker()
+        if app is not None:
+            app.installEventFilter(blocker)
         try:
             self._start_session(config, task)
         finally:
+            if app is not None:
+                app.removeEventFilter(blocker)
             self.startup_notice.emit("")
             self._is_starting = False
 
     def _on_startup_progress(self, notice: str | None) -> None:
-        """Emit changed notices, then repaint without handling user input."""
+        """Emit changed notices, then repaint.
+
+        User input delivered here is discarded by the ``_InputBlocker`` filter.
+        """
         text = notice or ""
         if text != self._last_notice:
             self._last_notice = text
             self.startup_notice.emit(text)
-        QApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
+        QApplication.processEvents()
 
     def _start_session(self, config: ExperimentConfig, task: BaseTask) -> None:
         session: SessionManager | None = None

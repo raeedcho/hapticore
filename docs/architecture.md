@@ -11,7 +11,7 @@ Hapticore is a three-tier system for primate neurophysiology experiments involvi
 │  - Force Dimension DHD SDK         - TTL event codes          │
 │  - Parameterized force fields      - 1 Hz sync square wave    │
 │  - Box2D physics for collisions    - Serial from Python       │
-│  - Safety field (beam break+FTDI)  - To Ripple + SpikeGLX     │
+│  - Safety retract (ADR-019)        - To Ripple + SpikeGLX     │
 │  - ZMQ PUB: state at 200 Hz        - Reward TTL               │
 │  - ZMQ ROUTER: commands            - 30-120 Hz Camera trigger │
 │                                                               │
@@ -79,7 +79,7 @@ The haptic server is a standalone C++ executable with three threads.
 - `PhysicsField`: wraps a Box2D world for rigid-body dynamics and collision (see ADR-007). Supports polygons, circles, revolute/prismatic joints, and static obstacles. Used for tasks involving collisions (e.g., Tetris-like block placement, air hockey) and underactuated dynamics (e.g., pivoted rod navigation). The monkey controls a kinematic body; Box2D computes reaction forces from contacts and constraints.
 - `CompositeField`: sum of multiple fields
 
-**Safety**: force clamping every tick, communication timeout (revert to NullField + damping if no heartbeat in 500 ms), maximum stiffness enforcement, auto-calibration at startup (with `--no-calibrate` override). Beam-break-triggered safety field engagement on handle release is planned; see issue/spec TBD.
+**Safety**: force clamping every tick, communication timeout (revert to NullField + damping if no heartbeat in 500 ms), maximum stiffness enforcement, auto-calibration at startup (with `--no-calibrate` override). Handle-release safety, a retract glide triggered by the handle input the Teensy reads, is planned; see ADR-019.
 
 **Key design principle**: Python never sends raw force values. Python sends *field parameters* (spring constant, target position, pendulum length, or a full physics world specification). The C++ thread evaluates forces at 4 kHz using these parameters. This decouples the 4 kHz control rate from the ~100 Hz Python rate. See ADR-002 for rationale.
 

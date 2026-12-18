@@ -66,7 +66,7 @@ ADR-019, decided alongside this ADR, adds session phases that run around the tas
 - The NEV becomes a copy of the state sequence, so matching it against `events.tsv` is one to one.
 - Coverage no longer depends on authors remembering. A task gets codes by having states.
 - Re-entries are marked, so a broken center hold is timestamped on the neural clock.
-- Trials stay easy to find. A task enters `INITIAL_STATE` once per trial: on `trial_end`, or through ADR-019's `_force_abort` when a release ends the trial early. Its code therefore marks every trial boundary. The planned loader segments trials by `trial_number` in `events.tsv` either way.
+- Trials stay easy to find. A task enters `INITIAL_STATE` once per trial, at the trial's end: on `trial_end`, or through ADR-019's `_force_abort` when a release ends the trial early. Its code therefore closes every trial. The machine starts in `INITIAL_STATE` without entering it, so no code is sent at setup; the first trial after each arming follows ADR-019's `active` phase code instead. The planned loader segments trials by `trial_number` in `events.tsv` either way.
 
 **Codes mark transitions, not stimuli.** The machine runs `_on_state_change()` after the destination state's `on_enter` callbacks, so a code marks the transition on the host clock. Stimulus onsets come from `display.tsv` and the photodiode. Command times, rewards included, come from `teensy_commands.tsv`.
 
@@ -83,7 +83,7 @@ ADR-019, decided alongside this ADR, adds session phases that run around the tas
 - **Explicit calls in task callbacks** (center-out at `1d00d7d`). The controller can't know which code a callback sent, so `events.tsv` can't record it. A forgotten call is silent, and receipts can't list the codes.
 - **`SyncConfig.code_map`.** The codes would live in the rig layer, two sending paths could fire for the same transition, and nothing checks the map against the task's states.
 - **Codes assigned from the order of `STATES`.** There would be nothing to declare, but inserting a state would renumber every later one. The same state would carry different codes across versions, and the numbers shown in Trellis would stop meaning anything stable.
-- **Once-per-trial codes for chosen states** (center-out's 10). They need a per-state exception that authors must specify and the controller must honor, they leave re-entries unmarked, and the trial-start marker they provide already comes from the `INITIAL_STATE` code.
+- **Once-per-trial codes for chosen states** (center-out's 10). They need a per-state exception that authors must specify and the controller must honor, they leave re-entries unmarked, and the trial boundary they mark already comes from the `INITIAL_STATE` code.
 - **A framework trial-start code.** Redundant with the `INITIAL_STATE` code, and it would add a code to every trial-boundary burst.
 - **Codes sent by the Teensy itself**, such as a strobe on every handle edge. Such a code has no host-side write record, and it delays queued host codes where the host log can't see it. It also can go out only after the firmware has debounced the edge and finished any strobe in progress. ADR-019 records why the Teensy's own timestamps are the better record.
 
@@ -105,5 +105,5 @@ ADR-019, decided alongside this ADR, adds session phases that run around the tas
   - A segment that starts mid-trial has no boundary code before its first trial. The first trial after each arming follows ADR-019's `active` phase code.
 - **Receipts.** The code list makes a segment decodable without the task's source. A reader treats a receipt that lacks it as an error, as ADR-020 does for `event_code_byte`.
 - **Tests.** `MockSync` records the controller's codes, so task tests can assert one code per transition. Every test task declares `STATE_CODES`.
-- **Docs.** The task-controller paragraph in `docs/architecture.md` now says that every state entry sends the state's declared code, instead of that codes aren't sent automatically. ADR-014's status line records the amendment.
+- **Docs.** When this ADR is implemented, the task-controller paragraph in `docs/architecture.md` changes to say that every state entry sends the state's declared code. Until then it correctly describes today's code. ADR-014's status line records the amendment.
 - **SpikeGLX (planned).** The OneBox records the same strobes, so this ADR applies there unchanged.

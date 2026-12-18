@@ -174,7 +174,7 @@ Safety is a session concern, kept separate from task logic. The TaskController r
   - Firmware strobes would interleave with the controller's queued codes, which ADR-022's alignment models as a host-only queue.
   - The timestamps would be worse. The firmware can strobe only from `loop()`, after debouncing, so a code would land about 1–2 ms after a release and 20–50 ms after a hold, plus up to 2 ms more behind a strobe in progress. The Teensy's own timestamp marks the raw edge.
 - **Restarting trials on a timer.** Rejected. An unheld handle's position would be read as the hand, so a handle parked in a task's start window would run trials by itself. Instead, the timer re-presents the handle and trials wait for a fresh hold.
-- **A kinematic watchdog in the haptic loop.** This would engage safety on excess velocity or when the handle leaves a position envelope. It is the right tool for hazard B and cheap to add, but it is deferred until the first tasks show whether it's needed. The planned tasks shouldn't be unstable, and the delta.3's own velocity monitoring covers the worst case.
+- **A kinematic watchdog in the haptic loop.** This would engage safety on excess velocity or when the handle leaves a position envelope. It is the right tool for hazard B and cheap to add, but it is deferred until the first tasks show whether it's needed, provided the delta.3's velocity trip checks out on the rig (see Consequences). The planned tasks shouldn't be unstable, and that trip covers the worst case.
 
 ## Consequences
 
@@ -210,6 +210,9 @@ Safety is a session concern, kept separate from task logic. The TaskController r
   - Under the passivity condition b > KT/2 + |B|, extra virtual damping doesn't buy margin, and no hand adds damping.
   - Their gains are tuned on the rig with the handle unheld before anything relies on them.
 - **Shutdown time.** `_terminate_server` sends SIGTERM and waits 5 s before SIGKILL, so the shutdown glide must finish well inside that window. Retract durations stay well under 5 s.
+- **Verify the delta.3's velocity trip before an animal works with the handle.** Hazard B rests on it, and nothing in the server sets its limit, so the controller runs with its default.
+  - On the rig, with the handle unheld, confirm that exceeding the limit cuts forces and that moving the handle then meets viscous resistance. Record the limit's value.
+  - If the trip doesn't fire, or fires only at speeds hazard B can't tolerate, add the kinematic watchdog first.
 - **Measure before relying on Stage 1 with an animal.** Log release-to-swap latency on the rig, from the Teensy's own timestamp to the server's field swap.
   - Stage 1 is acceptable if p99 stays well inside hazard A's budget; the target is under 30 ms.
   - The same measurement sets Stage 2's heartbeat numbers.

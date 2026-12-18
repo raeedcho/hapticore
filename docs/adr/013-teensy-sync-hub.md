@@ -1,6 +1,6 @@
 # ADR-013: Teensy 4.1 as centralized sync hub
 
-**Status:** Accepted
+**Status:** Accepted. The FT232H beam-break plan in "What stays out of the Teensy path" is superseded by ADR-019, and ADR-023 adds a Teensy-to-host direction to its serial protocol.
 **Date:** 2026-04-20
 **Context:** The rig needs hardware-timed TTL signals for several independent purposes: a continuous cross-system sync signal for offline alignment of Ripple and SpikeGLX (and, later, Neuropixels) data streams; frame-rate triggers for five Blackfly S cameras; behavioral event codes tagged into both neural recording streams; and reward TTL to the solenoid driver. Earlier planning (Phase 5A in the development roadmap) assumed these signals would come from Ripple Scout's digital I/O driven by `xipppy.digout()` calls from the Python task controller, with no new hardware required. Once camera triggering became a concrete requirement and Neuropixels integration moved onto the near-term roadmap, that plan no longer fit the problem.
 
@@ -23,6 +23,8 @@ Use a single Teensy 4.1 microcontroller as the centralized hardware timing sourc
 **Teensyduino is well-supported by AI coding agents.** The realistic development workflow relies on Copilot for firmware iteration. Teensyduino + PlatformIO has deep training-data coverage; bespoke bare-metal or RTOS projects do not. This is a practical consideration, not an architectural one, but it meaningfully affects how much of the firmware can be delegated.
 
 ### What stays out of the Teensy path
+
+> **Superseded by ADR-019.** Handle-contact sensing goes through the Teensy, and the FT232H is dropped from the design. The paragraph below is kept for history.
 
 The **FTDI FT232H beam-break sensor** is deliberately not routed through the Teensy. The beam break must be read by the C++ haptic server's 4 kHz loop with sub-0.5 ms latency for the safety field to engage before the monkey's hand clears the workspace. Routing it as Teensy → USB serial → Python `SyncProcess` → ZeroMQ → C++ would add ~5–10 ms of latency and place the Python layer on the safety path. The FTDI FT232H provides direct USB-to-GPIO access from C++ (via libftdi or libusb), keeping the read path inside the real-time process. See `rig-setup.md` § FTDI FT232H beam break sensor.
 

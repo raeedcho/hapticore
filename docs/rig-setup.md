@@ -547,15 +547,9 @@ pixi run test-interactive --countdown=8 --duration=15
 - If the device was calibrated externally this power cycle, use `--no-calibrate` to skip.
 - Power-cycle the device and restart the server to retry auto-calibration.
 
-## FTDI FT232H beam break sensor
- 
-The beam break sensor (Adafruit 3mm IR through-beam) connects to the C++ haptic server via an FTDI FT232H USB-to-GPIO adapter. This is the safety-critical read path — the C++ server reads beam break state directly at sub-0.5 ms latency, independent of the Python layer.
- 
-The FTDI FT232H is a separate device from the Teensy. The Teensy handles timing/sync; the FTDI handles safety-critical GPIO into the C++ process.
- 
-### Why separate from Teensy
- 
-The beam break must be read by the C++ haptic server process, which runs a 4 kHz SCHED_FIFO loop. The Teensy communicates via USB serial to the Python `SyncProcess` — routing beam break data through Python would add unacceptable latency. The FTDI FT232H provides direct GPIO access from C++ via libftdi or libusb, staying in the real-time path.
+## Handle-contact input
+
+Handle-contact sensing goes through the Teensy (ADR-019), not through an FTDI FT232H into the C++ server as ADR-013 first planned. The first input is an experimenter-held deadman switch; a beam-break sensor on the handle replaces it once the handle design is final. Wiring and pin assignments are added here with the Teensy deadman input.
 
 ## Ripple Grapevine / xipppy
 

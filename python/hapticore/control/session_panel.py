@@ -134,6 +134,9 @@ class SessionPanel(QWidget):
             self._start_session(config, task)
         finally:
             if app is not None:
+                # Flush input queued since the last progress callback so the
+                # filter drops it instead of delivering it after removal.
+                QApplication.processEvents()
                 app.removeEventFilter(blocker)
             self.startup_notice.emit("")
             self._is_starting = False

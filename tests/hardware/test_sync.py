@@ -196,8 +196,8 @@ def _check_codes(
 
 def _check_sync(edges: list[Edge], end_s: float) -> None:
     """Sync edges up to ``end_s`` alternate and are 0.5 s apart, with none missing."""
-    # A fall before the first rise is the pin's state from before the run (the Teensy
-    # drives it low when the port opens), not part of the sync output.
+    # A fall before the first rise comes from S1 stopping a sync that was left running,
+    # because start_sync() calls stop_sync() first. It is not part of the sync output.
     rises = [i for i, e in enumerate(edges) if e.level == 1]
     if not rises:
         pytest.fail("No rising sync edge arrived on SMA1.", pytrace=False)
@@ -298,7 +298,7 @@ def test_teensy_through_sync_process(
     """A session's sync path drives sync, camera, codes, and reward, and shuts down quiet.
 
     No wait follows the port opening: ``SyncProcess`` does not wait either, so a
-    command lost to the Teensy's reset at port open is a production bug.
+    command lost right after the port opens is a production bug.
     """
     port: str = request.config.getoption("--teensy-port")
     sync_cfg = SyncConfig(backend="teensy", teensy=TeensyConfig(port=port))

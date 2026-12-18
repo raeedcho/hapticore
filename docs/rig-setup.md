@@ -192,8 +192,7 @@ sudo systemctl mask --now ModemManager
 
 #### Stable device paths
 
-`/dev/ttyACM0` is the default in `TeensyConfig` and in
-`tools/teensy_bringup.py`, but the number is assigned in enumeration order. If
+`/dev/ttyACM0` is the default in `TeensyConfig`, but the number is assigned in enumeration order. If
 anything else on the rig presents an ACM interface, the Teensy can move to
 `ttyACM1` between boots. For a persistent path:
 
@@ -213,10 +212,11 @@ as `/dev/cu.usbmodem*` rather than `/dev/ttyACM*`:
 ls /dev/cu.usbmodem*
 ```
 
-Pass the path explicitly when running the bringup tool:
+Pass the path explicitly to the serial monitor and to the hardware suite:
 
 ```bash
-pixi run python firmware/teensy/tools/teensy_bringup.py --port /dev/cu.usbmodem14101
+pixi run -- pio device monitor -p /dev/cu.usbmodem14101 -b 115200 --echo
+pixi run test-hardware -k teensy --teensy-port /dev/cu.usbmodem14101
 ```
 
 ### Firmware build

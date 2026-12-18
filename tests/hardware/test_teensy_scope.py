@@ -65,7 +65,10 @@ def test_teensy_scope_camera_pulse_width(request: pytest.FixtureRequest) -> None
 
 
 def test_teensy_scope_sync_jitter_under_load(request: pytest.FixtureRequest) -> None:
-    """Under the soak's load, the SYNC_PULSE rising edge jitters by less than 1 µs (ADR-013).
+    """Under the soak's load, the SYNC_PULSE edge 500 ms after a rising edge jitters < 1 µs (ADR-013).
+
+    The scope triggers on a rising edge and displays the falling edge 500 ms later, so
+    the trace measures that edge's jitter against the trigger, not the rising edge itself.
 
     The load runs for ``--soak-minutes``: sync, the camera at 60 Hz, a 100 ms
     reward every 2 s, and a code every 50 ms. It is written directly with
@@ -74,8 +77,10 @@ def test_teensy_scope_sync_jitter_under_load(request: pytest.FixtureRequest) -> 
     minutes: float = request.config.getoption("--soak-minutes")
     _confirm_setup(
         "Scope setup: probe the Teensy SYNC_PULSE pin (firmware/teensy/src/pins.h) with the "
-        "ground clip on a Teensy GND. Trigger on the rising edge with a 500 ms delay (holdoff "
-        "or delayed sweep), about 1 µs/div, with infinite persistence. The load runs for "
+        "ground clip on a Teensy GND. Trigger on the rising edge and set a 500 ms horizontal "
+        "(trigger) delay, about 1 µs/div, with infinite persistence. The edge in view must be a "
+        "falling edge; a rising edge means you are looking at the trigger itself, which has no "
+        "jitter. The load runs for "
         f"{minutes:g} min: sync, a {CAMERA_RATE_HZ} Hz camera, a {LOAD_REWARD_MS} ms reward "
         f"every {LOAD_REWARD_PERIOD_S:g} s, and a code every {LOAD_CODE_PERIOD_S * 1e3:.0f} ms. "
         "Is the scope ready?"

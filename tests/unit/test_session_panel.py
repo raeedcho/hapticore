@@ -399,7 +399,7 @@ class TestStartupFeedback:
         ) as pump:
             panel.start_session(minimal_config)
         assert notices == ["calibrating", "", ""]  # "" on change, then the final reset
-        assert pump.call_count == 5
+        assert pump.call_count == 6  # 5 progress callbacks + final flush before filter removal
         for call in pump.call_args_list:
             assert call.args == ()
 
@@ -534,6 +534,34 @@ class TestStartupInputBlocking:
                     Qt.KeyboardModifier.NoModifier,
                 ))
             QApplication.processEvents()
+            raise RuntimeError("stop here")
+
+        with patch.object(SessionManager, "start", fake_start):
+            panel.start_session(minimal_config)
+        QApplication.processEvents()
+        assert clicks == []
+
+    def test_input_posted_at_end_of_start_is_dropped(
+        self, qapp: QApplication, minimal_config: ExperimentConfig,
+    ) -> None:
+        from PyQt6.QtCore import QEvent, QPointF, Qt
+        from PyQt6.QtGui import QMouseEvent
+
+        panel = SessionPanel()
+        clicks: list[bool] = []
+        panel._start_trials_btn.clicked.connect(lambda *_: clicks.append(True))  # noqa: SLF001
+        panel._start_trials_btn.setEnabled(True)  # noqa: SLF001
+
+        def fake_start(self_: SessionManager, **kwargs: object) -> None:
+            # Posted last, with no processEvents() afterwards (like input
+            # arriving during controller.setup()).
+            btn = panel._start_trials_btn  # noqa: SLF001
+            pos = QPointF(btn.rect().center())
+            for t in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease):
+                QApplication.postEvent(btn, QMouseEvent(
+                    t, pos, Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton,
+                    Qt.KeyboardModifier.NoModifier,
+                ))
             raise RuntimeError("stop here")
 
         with patch.object(SessionManager, "start", fake_start):

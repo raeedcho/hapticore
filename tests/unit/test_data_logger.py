@@ -349,10 +349,13 @@ class TestSessionManagerDataLoggerIntegration:
         def make_and_capture(*args: Any, **kwargs: Any) -> MagicMock:
             captured.update(kwargs)
             ready = kwargs.get("ready_event")
+            subscribed = kwargs.get("subscribed_event")
 
             def start_and_set_ready() -> None:
                 if ready is not None:
                     ready.set()
+                if subscribed is not None:
+                    subscribed.set()
 
             fake_proc.start.side_effect = start_and_set_ready
             return fake_proc
@@ -376,6 +379,65 @@ class TestSessionManagerDataLoggerIntegration:
                 mock_cls.assert_called_once()
                 fake_proc.start.assert_called_once()
             finally:
+                mgr.stop()
+
+    @pytest.mark.parametrize(
+        ("backend", "expected"), [("mock", False), ("psychopy", True)],
+    )
+    def test_display_expected_flag_follows_display_backend(
+        self, tmp_path: Path, backend: str, expected: bool,
+    ) -> None:
+        from hapticore.session import SessionManager
+
+        config = self._minimal_config(tmp_path, data_logging_enabled=True)
+        fake_proc, make_and_capture = self._make_ready_proc_mock()
+
+        with patch(
+            "hapticore.session.manager.DataLoggerProcess",
+            side_effect=make_and_capture,
+        ) as mock_cls:
+            mgr = SessionManager(config)
+            mgr.start()
+            try:
+                # Switch the backend only for the logger start, so no real
+                # DisplayProcess is launched.
+                mgr._config = mgr._config.model_copy(
+                    update={"display": DisplayConfig(backend=backend)},
+                )
+                mgr.start_recording()
+                assert mock_cls.call_args.kwargs["display_expected"] is expected
+            finally:
+                mgr._config = config
+                mgr.stop()
+
+    @pytest.mark.parametrize(
+        ("backend", "expected"), [("mock", False), ("teensy", True)],
+    )
+    def test_sync_expected_flag_follows_sync_backend(
+        self, tmp_path: Path, backend: str, expected: bool,
+    ) -> None:
+        from hapticore.core.config import SyncConfig
+        from hapticore.session import SessionManager
+
+        config = self._minimal_config(tmp_path, data_logging_enabled=True)
+        fake_proc, make_and_capture = self._make_ready_proc_mock()
+
+        with patch(
+            "hapticore.session.manager.DataLoggerProcess",
+            side_effect=make_and_capture,
+        ) as mock_cls:
+            mgr = SessionManager(config)
+            mgr.start()
+            try:
+                # Switch the backend only for the logger start, so no real
+                # SyncProcess is launched.
+                mgr._config = mgr._config.model_copy(
+                    update={"sync": SyncConfig(backend=backend)},
+                )
+                mgr.start_recording()
+                assert mock_cls.call_args.kwargs["sync_expected"] is expected
+            finally:
+                mgr._config = config
                 mgr.stop()
 
     def test_data_logger_not_started_when_disabled(self, tmp_path: Path) -> None:
@@ -459,7 +521,9 @@ class TestSessionManagerDataLoggerIntegration:
         assert rec["data_logger_complete"] is None
         assert rec["data_logger_exit_code"] is None
 
-    def test_data_logger_shutdown_on_stop(self, tmp_path: Path) -> None:
+    def test_logger_that_exits_on_its_own_gets_join_not_shutdown(
+        self, tmp_path: Path,
+    ) -> None:
         from hapticore.session import SessionManager
 
         config = self._minimal_config(tmp_path, data_logging_enabled=True)
@@ -473,10 +537,39 @@ class TestSessionManagerDataLoggerIntegration:
             mgr = SessionManager(config)
             mgr.start()
             mgr.start_recording()
+            fake_proc.is_alive.return_value = False
+            mgr.stop_recording()
+            mgr.stop()
+
+        fake_proc.join.assert_called()
+        fake_proc.request_shutdown.assert_not_called()
+        fake_proc.terminate.assert_not_called()
+
+    def test_logger_that_stays_alive_gets_shutdown_then_terminate(
+        self, tmp_path: Path,
+    ) -> None:
+        from hapticore.session import SessionManager
+
+        config = self._minimal_config(tmp_path, data_logging_enabled=True)
+        fake_proc, make_and_capture = self._make_ready_proc_mock()
+        fake_proc.is_alive.return_value = True
+        calls: list[str] = []
+        fake_proc.request_shutdown.side_effect = lambda: calls.append("shutdown")
+        fake_proc.terminate.side_effect = lambda: calls.append("terminate")
+
+        with patch(
+            "hapticore.session.manager.DataLoggerProcess",
+            side_effect=make_and_capture,
+        ):
+            mgr = SessionManager(config)
+            mgr.start()
+            mgr.start_recording()
+            mgr.stop_recording()
             mgr.stop()
 
         fake_proc.request_shutdown.assert_called_once()
-        fake_proc.join.assert_called()
+        fake_proc.terminate.assert_called_once()
+        assert calls == ["shutdown", "terminate"]
 
     def test_data_logger_receives_session_dir(self, tmp_path: Path) -> None:
         from hapticore.session import SessionManager
@@ -489,10 +582,13 @@ class TestSessionManagerDataLoggerIntegration:
         def capture(*args: Any, **kwargs: Any) -> MagicMock:
             captured_kwargs.update(kwargs)
             ready = kwargs.get("ready_event")
+            subscribed = kwargs.get("subscribed_event")
 
             def start_and_set() -> None:
                 if ready is not None:
                     ready.set()
+                if subscribed is not None:
+                    subscribed.set()
 
             fake_proc.start.side_effect = start_and_set
             return fake_proc
@@ -524,10 +620,13 @@ class TestSessionManagerDataLoggerIntegration:
         def capture(*args: Any, **kwargs: Any) -> MagicMock:
             captured_kwargs.update(kwargs)
             ready = kwargs.get("ready_event")
+            subscribed = kwargs.get("subscribed_event")
 
             def start_and_set() -> None:
                 if ready is not None:
                     ready.set()
+                if subscribed is not None:
+                    subscribed.set()
 
             fake_proc.start.side_effect = start_and_set
             return fake_proc
@@ -940,6 +1039,7 @@ class TestLineBufferedOpeners:
              "events.tsv", "1.0\t1\tstate\treach\t5\n"),
             (DataLoggerProcess._open_trials_file, "trials.tsv", "1.0\t1\t0\tsuccess\t{}\t{}\t{}\n"),
             (DataLoggerProcess._open_params_file, "params.tsv", "1.0\t1\tp\t1\t2\n"),
+            (DataLoggerProcess._open_display_file, "display.tsv", "1.0\t0\t0.9\t1\t[]\n"),
         ],
     )
     def test_row_visible_without_flush(
@@ -952,7 +1052,7 @@ class TestLineBufferedOpeners:
             text = path.read_text()  # separate reader
             lines = text.splitlines(keepends=True)
             assert len(lines) == 2
-            assert lines[0].startswith("timestamp_s\t")
+            assert lines[0].startswith(("timestamp_s\t", "flip_time_s\t"))
             assert lines[1] == row
         finally:
             f.close()
@@ -979,6 +1079,35 @@ def _make_real_logger(
     return proc, ready, ctx, pub, zmq_config
 
 
+def _make_display_logger(
+    tmp_path: Path, tag: str, *, display_expected: bool,
+) -> tuple[Any, Any, Any, Any, Any, Any, Any]:
+    """A real logger with a display PUB socket. Returns
+    (proc, ready, subscribed, ctx, event_pub, display_pub, zmq_config)."""
+    import multiprocessing
+
+    import zmq
+
+    from hapticore.core.config import ZMQConfig
+    from hapticore.core.messaging import EventPublisher, make_ipc_address
+
+    zmq_config = ZMQConfig(
+        event_pub_address=make_ipc_address(f"dl_{tag}_evt"),
+        haptic_state_address=make_ipc_address(f"dl_{tag}_state"),
+        display_event_address=make_ipc_address(f"dl_{tag}_disp"),
+    )
+    ready = multiprocessing.Event()
+    subscribed = multiprocessing.Event()
+    ctx = zmq.Context()
+    event_pub = EventPublisher(ctx, zmq_config.event_pub_address)
+    display_pub = EventPublisher(ctx, zmq_config.display_event_address)
+    proc = DataLoggerProcess(
+        tmp_path, "s", zmq_config, ready_event=ready, subscribed_event=subscribed,
+        display_expected=display_expected,
+    )
+    return proc, ready, subscribed, ctx, event_pub, display_pub, zmq_config
+
+
 def _wait_for(cond: Any, what: str, republish: Any = None, timeout: float = 15.0) -> None:
     import time
 
@@ -988,6 +1117,57 @@ def _wait_for(cond: Any, what: str, republish: Any = None, timeout: float = 15.0
         if republish is not None:
             republish()
         time.sleep(0.02)
+
+
+class TestLoggerSubscribedEvent:
+    def test_set_only_by_logger_handshake(self, tmp_path: Path) -> None:
+        import multiprocessing
+
+        from hapticore.core.messages import (
+            TOPIC_EVENT,
+            TOPIC_SESSION,
+            ParamUpdate,
+            SessionControl,
+            serialize,
+        )
+
+        (tmp_path / "behavior").mkdir()
+        proc, ready, ctx, pub, zmq_config = _make_real_logger(tmp_path, "subscribed")
+        subscribed = multiprocessing.Event()
+        proc = DataLoggerProcess(
+            tmp_path, "s", zmq_config, ready_event=ready, subscribed_event=subscribed,
+        )
+        params_path = tmp_path / "behavior" / "s_params.tsv"
+        hello = ParamUpdate(
+            timestamp=0.5, trial_number=-1, param="hello",
+            old_value=0, new_value=1,
+        )
+        handshake = serialize(
+            SessionControl(timestamp=0.0, action="logger_handshake", params={}),
+        )
+        try:
+            proc.start()
+            assert ready.wait(10.0)
+            # Ready alone must not set it, and neither may an event message.
+            assert not subscribed.is_set()
+            _wait_for(
+                lambda: "hello" in params_path.read_text(),
+                "event message to be logged",
+                lambda: pub.publish(TOPIC_EVENT, serialize(hello)),
+            )
+            assert not subscribed.is_set()
+            _wait_for(
+                subscribed.is_set,
+                "subscribed_event after handshake",
+                lambda: pub.publish(TOPIC_SESSION, handshake),
+            )
+        finally:
+            proc.request_shutdown()
+            proc.join(5.0)
+            if proc.is_alive():
+                proc.terminate()
+            pub.close()
+            ctx.term()
 
 
 class TestLoggerStartup:
@@ -1005,6 +1185,9 @@ class TestLoggerStartup:
                     "outcome\tcondition\tparams\textra_data\n"
                 ),
                 "s_params.tsv": "timestamp_s\ttrial_number\tparam\told_value\tnew_value\n",
+                "s_display.tsv": (
+                    "flip_time_s\tsequence\tcommand_time_s\tphotodiode\tchanges\n"
+                ),
             }
             for name, header in headers.items():
                 assert (behavior / name).read_text() == header
@@ -1148,3 +1331,535 @@ class TestOrphanedLogger:
                     os.kill(logger_pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
+
+
+class TestStopRecordingWaitsForLogger:
+    """stop_recording() lets a real logger exit on its own after the stop message."""
+
+    @staticmethod
+    def _config(tmp_path: Path) -> ExperimentConfig:
+        return TestSessionManagerDataLoggerIntegration()._minimal_config(
+            tmp_path, data_logging_enabled=True,
+        )
+
+    def test_clean_stop_writes_every_event_without_forced_shutdown(
+        self, tmp_path: Path,
+    ) -> None:
+        from hapticore.core.messages import TOPIC_EVENT, StateTransition, serialize
+        from hapticore.session import SessionManager
+
+        n_events = 200
+        with patch.object(
+            DataLoggerProcess, "request_shutdown", autospec=True,
+            side_effect=DataLoggerProcess.request_shutdown,
+        ) as spy:
+            with SessionManager(self._config(tmp_path)) as mgr:
+                mgr.start_recording()
+                seg_dir = mgr.current_segment_dir
+                assert seg_dir is not None
+                for i in range(n_events):
+                    mgr.publisher.publish(
+                        TOPIC_EVENT,
+                        serialize(StateTransition(
+                            timestamp=float(i), previous_state="a",
+                            new_state="b", trigger="t", trial_number=0,
+                            event_code=1,
+                        )),
+                    )
+                mgr.stop_recording()
+                session_dir = mgr.session_dir
+            spy.assert_not_called()
+
+        assert session_dir is not None
+        events = next((seg_dir / "behavior").glob("*_events.tsv")).read_text()
+        assert len(events.splitlines()) - 1 == n_events
+        log = (session_dir / "logs" / "data_logger.log").read_text()
+        assert "recording stopped" in log
+
+    def test_missing_stop_message_falls_back_to_shutdown(self, tmp_path: Path) -> None:
+        from hapticore.session import SessionManager
+        from hapticore.session import manager as manager_mod
+
+        real_publish = SessionManager._publish_session
+
+        def drop_stop(self: Any, action: str, params: Any = None) -> None:
+            if action != "stop_recording":
+                real_publish(self, action, params)
+
+        with (
+            patch.object(manager_mod, "_DATA_LOGGER_SHUTDOWN_TIMEOUT_S", 0.3),
+            patch.object(SessionManager, "_publish_session", drop_stop),
+            patch.object(
+                DataLoggerProcess, "request_shutdown", autospec=True,
+                side_effect=DataLoggerProcess.request_shutdown,
+            ) as spy,
+        ):
+            with SessionManager(self._config(tmp_path)) as mgr:
+                mgr.start_recording()
+                seg_dir = mgr.current_segment_dir
+                assert seg_dir is not None
+                proc = mgr._data_logger_proc
+                assert proc is not None
+                mgr.stop_recording()
+                assert spy.call_count >= 1
+                assert not proc.is_alive()
+        assert next((seg_dir / "behavior").glob("*_haptic.json")).exists()
+
+    def test_immediate_stop_after_start_is_not_dropped(self, tmp_path: Path) -> None:
+        from hapticore.session import SessionManager
+
+        with patch.object(
+            DataLoggerProcess, "request_shutdown", autospec=True,
+            side_effect=DataLoggerProcess.request_shutdown,
+        ) as spy:
+            with SessionManager(self._config(tmp_path)) as mgr:
+                mgr.start_recording()
+                mgr.stop_recording()
+                session_dir = mgr.session_dir
+            spy.assert_not_called()
+
+        assert session_dir is not None
+        log = (session_dir / "logs" / "data_logger.log").read_text()
+        assert "recording stopped" in log
+
+
+class TestFormatDisplayFlip:
+    def test_row_and_changes_round_trip(self) -> None:
+        changes = [
+            {"action": "hide", "stim_id": "center"},
+            {"action": "clear", "stim_id": None},
+        ]
+        msg: dict[str, Any] = {
+            "__msg_type__": "DisplayFlip", "timestamp": 5.5, "sequence": 3,
+            "command_timestamp": 5.4, "photodiode": 1, "changes": changes,
+        }
+        line = DataLoggerProcess._format_display_flip(msg)
+        assert line is not None
+        assert line.endswith("\n")
+        cols = line.rstrip("\n").split("\t")
+        assert len(cols) == 5
+        assert cols[:4] == ["5.5", "3", "5.4", "1"]
+        assert json.loads(cols[4]) == changes
+        assert " " not in cols[4]  # compact JSON
+
+    def test_disabled_photodiode_is_empty_field(self) -> None:
+        msg: dict[str, Any] = {
+            "timestamp": 1.0, "sequence": 0, "command_timestamp": 0.9,
+            "photodiode": None, "changes": [],
+        }
+        line = DataLoggerProcess._format_display_flip(msg)
+        assert line == "1.0\t0\t0.9\t\t[]\n"
+
+    def test_missing_field_returns_none(self) -> None:
+        assert DataLoggerProcess._format_display_flip({"timestamp": 1.0}) is None
+
+
+class TestLoggerDisplayStream:
+    def _stop(self, pub: Any) -> Any:
+        from hapticore.core.messages import TOPIC_SESSION, SessionControl, serialize
+
+        payload = serialize(
+            SessionControl(timestamp=0.0, action="stop_recording", params={}),
+        )
+        return lambda: pub.publish(TOPIC_SESSION, payload)
+
+    def test_flips_logged_heartbeats_ignored(self, tmp_path: Path) -> None:
+        from hapticore.core.messages import (
+            TOPIC_EVENT,
+            DisplayFlip,
+            DisplayHeartbeat,
+            serialize,
+        )
+
+        (tmp_path / "behavior").mkdir()
+        proc, ready, _sub, ctx, event_pub, display_pub, _ = _make_display_logger(
+            tmp_path, "flips", display_expected=True,
+        )
+        display_path = tmp_path / "behavior" / "s_display.tsv"
+        changes = [{"action": "show", "stim_id": "t"}]
+        flip = DisplayFlip(
+            timestamp=2.0, sequence=0, command_timestamp=1.9,
+            photodiode=0, changes=changes,
+        )
+        try:
+            proc.start()
+            assert ready.wait(10.0)
+            # Heartbeats prove the subscription; flips follow once live.
+            _wait_for(
+                lambda: len(display_path.read_text().splitlines()) >= 2,
+                "flip row",
+                lambda: (
+                    display_pub.publish(
+                        TOPIC_EVENT, serialize(DisplayHeartbeat(timestamp=1.0)),
+                    ),
+                    display_pub.publish(TOPIC_EVENT, serialize(flip)),
+                ),
+            )
+            _wait_for(
+                lambda: not proc.is_alive(), "logger exit",
+                self._stop(event_pub),
+            )
+        finally:
+            proc.request_shutdown()
+            proc.join(5.0)
+            if proc.is_alive():
+                proc.terminate()
+            event_pub.close()
+            display_pub.close()
+            ctx.term()
+        lines = display_path.read_text().splitlines()
+        assert lines[0] == "flip_time_s\tsequence\tcommand_time_s\tphotodiode\tchanges"
+        rows = [ln.split("\t") for ln in lines[1:]]
+        assert rows  # at least one flip, and every row is a flip (5 columns)
+        for cols in rows:
+            assert cols[:4] == ["2.0", "0", "1.9", "0"]
+            assert json.loads(cols[4]) == changes
+
+    def test_segment_without_flips_has_header_only(self, tmp_path: Path) -> None:
+        from hapticore.core.messages import TOPIC_EVENT, DisplayHeartbeat, serialize
+
+        (tmp_path / "behavior").mkdir()
+        proc, ready, _sub, ctx, event_pub, display_pub, _ = _make_display_logger(
+            tmp_path, "hdr", display_expected=True,
+        )
+        try:
+            proc.start()
+            assert ready.wait(10.0)
+            beat = serialize(DisplayHeartbeat(timestamp=1.0))
+            stop = self._stop(event_pub)
+
+            def republish() -> None:
+                display_pub.publish(TOPIC_EVENT, beat)
+                stop()
+
+            _wait_for(lambda: not proc.is_alive(), "logger exit", republish)
+        finally:
+            proc.request_shutdown()
+            proc.join(5.0)
+            if proc.is_alive():
+                proc.terminate()
+            event_pub.close()
+            display_pub.close()
+            ctx.term()
+        text = (tmp_path / "behavior" / "s_display.tsv").read_text()
+        assert text == "flip_time_s\tsequence\tcommand_time_s\tphotodiode\tchanges\n"
+
+    def test_subscribed_waits_for_display_message_when_expected(
+        self, tmp_path: Path,
+    ) -> None:
+        from hapticore.core.messages import (
+            TOPIC_EVENT,
+            TOPIC_SESSION,
+            DisplayHeartbeat,
+            SessionControl,
+            serialize,
+        )
+
+        (tmp_path / "behavior").mkdir()
+        proc, ready, subscribed, ctx, event_pub, display_pub, _ = _make_display_logger(
+            tmp_path, "wait", display_expected=True,
+        )
+        handshake = serialize(
+            SessionControl(timestamp=0.0, action="logger_handshake", params={}),
+        )
+        trials_probe = tmp_path / "behavior" / "s_events.tsv"
+        try:
+            proc.start()
+            assert ready.wait(10.0)
+            # Event-bus handshake alone must not set it. Republish until a
+            # later session message is demonstrably processed: an events row.
+            from hapticore.core.messages import TrialEvent
+
+            probe = serialize(
+                TrialEvent(timestamp=1.0, event_name="probe", event_code=0,
+                           trial_number=0, data={}),
+            )
+
+            def republish_bus() -> None:
+                event_pub.publish(TOPIC_SESSION, handshake)
+                event_pub.publish(TOPIC_EVENT, probe)
+
+            _wait_for(
+                lambda: "probe" in trials_probe.read_text(),
+                "event-bus handshake to be processed", republish_bus,
+            )
+            event_pub.publish(TOPIC_SESSION, handshake)
+            import time
+
+            time.sleep(0.3)
+            assert not subscribed.is_set()
+            _wait_for(
+                subscribed.is_set, "subscribed_event after display message",
+                lambda: (
+                    event_pub.publish(TOPIC_SESSION, handshake),
+                    display_pub.publish(
+                        TOPIC_EVENT, serialize(DisplayHeartbeat(timestamp=1.0)),
+                    ),
+                ),
+            )
+        finally:
+            proc.request_shutdown()
+            proc.join(5.0)
+            if proc.is_alive():
+                proc.terminate()
+            event_pub.close()
+            display_pub.close()
+            ctx.term()
+
+    def test_subscribed_set_by_event_bus_alone_without_display(
+        self, tmp_path: Path,
+    ) -> None:
+        from hapticore.core.messages import TOPIC_SESSION, SessionControl, serialize
+
+        (tmp_path / "behavior").mkdir()
+        proc, ready, subscribed, ctx, event_pub, display_pub, _ = _make_display_logger(
+            tmp_path, "nodisp", display_expected=False,
+        )
+        handshake = serialize(
+            SessionControl(timestamp=0.0, action="logger_handshake", params={}),
+        )
+        try:
+            proc.start()
+            assert ready.wait(10.0)
+            _wait_for(
+                subscribed.is_set, "subscribed_event after handshake",
+                lambda: event_pub.publish(TOPIC_SESSION, handshake),
+            )
+        finally:
+            proc.request_shutdown()
+            proc.join(5.0)
+            if proc.is_alive():
+                proc.terminate()
+            event_pub.close()
+            display_pub.close()
+            ctx.term()
+
+
+def _make_sync_logger(
+    tmp_path: Path, tag: str, *, sync_expected: bool,
+) -> tuple[Any, Any, Any, Any, Any, Any]:
+    """A real logger with a sync PUB socket. Returns
+    (proc, ready, subscribed, ctx, event_pub, sync_pub)."""
+    import multiprocessing
+
+    import zmq
+
+    from hapticore.core.config import ZMQConfig
+    from hapticore.core.messaging import EventPublisher, make_ipc_address
+
+    zmq_config = ZMQConfig(
+        event_pub_address=make_ipc_address(f"dl_{tag}_evt"),
+        haptic_state_address=make_ipc_address(f"dl_{tag}_state"),
+        display_event_address=make_ipc_address(f"dl_{tag}_disp"),
+        sync_event_address=make_ipc_address(f"dl_{tag}_sync"),
+    )
+    ready = multiprocessing.Event()
+    subscribed = multiprocessing.Event()
+    ctx = zmq.Context()
+    event_pub = EventPublisher(ctx, zmq_config.event_pub_address)
+    sync_pub = EventPublisher(ctx, zmq_config.sync_event_address)
+    proc = DataLoggerProcess(
+        tmp_path, "s", zmq_config, ready_event=ready, subscribed_event=subscribed,
+        sync_expected=sync_expected,
+    )
+    return proc, ready, subscribed, ctx, event_pub, sync_pub
+
+
+class TestLoggerSyncStream:
+    def _finish(self, proc: Any, ctx: Any, *pubs: Any) -> None:
+        proc.request_shutdown()
+        proc.join(5.0)
+        if proc.is_alive():
+            proc.terminate()
+        for pub in pubs:
+            pub.close()
+        ctx.term()
+
+    def test_records_logged_in_order_heartbeats_ignored(self, tmp_path: Path) -> None:
+        from hapticore.core.messages import (
+            TOPIC_EVENT,
+            SyncHeartbeat,
+            TeensyCommand,
+            serialize,
+        )
+
+        (tmp_path / "behavior").mkdir()
+        proc, ready, _sub, ctx, event_pub, sync_pub = _make_sync_logger(
+            tmp_path, "order", sync_expected=True,
+        )
+        path = tmp_path / "behavior" / "s_teensy_commands.tsv"
+        beat = serialize(SyncHeartbeat(timestamp=1.0))
+        cmds = [
+            serialize(TeensyCommand(timestamp=2.0 + i, sequence=i, command=c))
+            for i, c in enumerate(["S1", "E20", "R100"])
+        ]
+
+        try:
+            proc.start()
+            assert ready.wait(10.0)
+            # subscribed_event needs a sync message plus an event-bus
+            # handshake, so it proves the sync subscription is live.
+            from hapticore.core.messages import TOPIC_SESSION, SessionControl
+
+            handshake = serialize(
+                SessionControl(timestamp=0.0, action="logger_handshake", params={}),
+            )
+            _wait_for(
+                _sub.is_set, "sync subscription live",
+                lambda: (
+                    sync_pub.publish(TOPIC_EVENT, beat),
+                    event_pub.publish(TOPIC_SESSION, handshake),
+                ),
+            )
+            for payload in cmds:
+                sync_pub.publish(TOPIC_EVENT, payload)
+                sync_pub.publish(TOPIC_EVENT, beat)
+            _wait_for(
+                lambda: len(path.read_text().splitlines()) >= 4, "three records",
+            )
+        finally:
+            self._finish(proc, ctx, event_pub, sync_pub)
+        lines = path.read_text().splitlines()
+        assert lines == [
+            "timestamp_s\tsequence\tcommand",
+            "2.0\t0\tS1", "3.0\t1\tE20", "4.0\t2\tR100",
+        ]
+
+    def test_subscribed_waits_for_sync_message_when_expected(
+        self, tmp_path: Path,
+    ) -> None:
+        import time
+
+        from hapticore.core.messages import (
+            TOPIC_EVENT,
+            TOPIC_SESSION,
+            SessionControl,
+            SyncHeartbeat,
+            TrialEvent,
+            serialize,
+        )
+
+        (tmp_path / "behavior").mkdir()
+        proc, ready, subscribed, ctx, event_pub, sync_pub = _make_sync_logger(
+            tmp_path, "swait", sync_expected=True,
+        )
+        handshake = serialize(
+            SessionControl(timestamp=0.0, action="logger_handshake", params={}),
+        )
+        probe = serialize(
+            TrialEvent(timestamp=1.0, event_name="probe", event_code=0,
+                       trial_number=0, data={}),
+        )
+        events_path = tmp_path / "behavior" / "s_events.tsv"
+        try:
+            proc.start()
+            assert ready.wait(10.0)
+            _wait_for(
+                lambda: "probe" in events_path.read_text(),
+                "event-bus handshake to be processed",
+                lambda: (
+                    event_pub.publish(TOPIC_SESSION, handshake),
+                    event_pub.publish(TOPIC_EVENT, probe),
+                ),
+            )
+            event_pub.publish(TOPIC_SESSION, handshake)
+            time.sleep(0.3)
+            assert not subscribed.is_set()
+            _wait_for(
+                subscribed.is_set, "subscribed_event after sync message",
+                lambda: (
+                    event_pub.publish(TOPIC_SESSION, handshake),
+                    sync_pub.publish(
+                        TOPIC_EVENT, serialize(SyncHeartbeat(timestamp=1.0)),
+                    ),
+                ),
+            )
+        finally:
+            self._finish(proc, ctx, event_pub, sync_pub)
+
+    def test_subscribed_ignores_sync_when_not_expected(self, tmp_path: Path) -> None:
+        from hapticore.core.messages import TOPIC_SESSION, SessionControl, serialize
+
+        (tmp_path / "behavior").mkdir()
+        proc, ready, subscribed, ctx, event_pub, sync_pub = _make_sync_logger(
+            tmp_path, "nosync", sync_expected=False,
+        )
+        handshake = serialize(
+            SessionControl(timestamp=0.0, action="logger_handshake", params={}),
+        )
+        try:
+            proc.start()
+            assert ready.wait(10.0)
+            _wait_for(
+                subscribed.is_set, "subscribed_event after handshake",
+                lambda: event_pub.publish(TOPIC_SESSION, handshake),
+            )
+        finally:
+            self._finish(proc, ctx, event_pub, sync_pub)
+
+    def test_record_queued_before_stop_is_written(self, tmp_path: Path) -> None:
+        from hapticore.core.messages import (
+            TOPIC_EVENT,
+            TOPIC_SESSION,
+            SessionControl,
+            SyncHeartbeat,
+            TeensyCommand,
+            serialize,
+        )
+
+        (tmp_path / "behavior").mkdir()
+        proc, ready, _sub, ctx, event_pub, sync_pub = _make_sync_logger(
+            tmp_path, "drain", sync_expected=True,
+        )
+        stop = serialize(
+            SessionControl(timestamp=0.0, action="stop_recording", params={}),
+        )
+        records = [
+            serialize(TeensyCommand(timestamp=5.0 + i, sequence=i, command=f"E{i}"))
+            for i in range(50)
+        ]
+        try:
+            proc.start()
+            assert ready.wait(10.0)
+            # sync_expected=True: subscribed_event needs a sync message plus
+            # an event-bus handshake, so it proves both subscriptions are live.
+            _wait_for(
+                _sub.is_set, "both sockets live",
+                lambda: (
+                    sync_pub.publish(
+                        TOPIC_EVENT, serialize(SyncHeartbeat(timestamp=0.0)),
+                    ),
+                    event_pub.publish(
+                        TOPIC_SESSION,
+                        serialize(SessionControl(
+                            timestamp=0.0, action="logger_handshake", params={},
+                        )),
+                    ),
+                ),
+            )
+            # Publish the record and the stop back to back. The sync socket
+            # is separate from the bus, so the record is queued but not
+            # ordered against stop_recording; the logger must drain it.
+            for record in records:
+                sync_pub.publish(TOPIC_EVENT, record)
+            event_pub.publish(TOPIC_SESSION, stop)
+            _wait_for(lambda: not proc.is_alive(), "logger exit", None)
+        finally:
+            self._finish(proc, ctx, event_pub, sync_pub)
+        lines = (tmp_path / "behavior" / "s_teensy_commands.tsv").read_text().splitlines()
+        assert lines == ["timestamp_s\tsequence\tcommand"] + [
+            f"{5.0 + i}\t{i}\tE{i}" for i in range(50)
+        ]
+
+    def test_header_only_without_sync_process(self, tmp_path: Path) -> None:
+        (tmp_path / "behavior").mkdir()
+        proc, ready, _sub, ctx, event_pub, sync_pub = _make_sync_logger(
+            tmp_path, "hdr", sync_expected=False,
+        )
+        try:
+            proc.start()
+            assert ready.wait(10.0)
+        finally:
+            self._finish(proc, ctx, event_pub, sync_pub)
+        text = (tmp_path / "behavior" / "s_teensy_commands.tsv").read_text()
+        assert text == "timestamp_s\tsequence\tcommand\n"

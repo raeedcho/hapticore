@@ -1,388 +1,415 @@
-"""Tests for CenterOutTask."""
+"""Tests for the delayed center-out CenterOutTask.
+
+Timing is controlled with a fake clock patched into the task's TimerManager,
+so no test sleeps.
+"""
 
 from __future__ import annotations
 
-import time
+import math
+from collections.abc import Iterator
+from typing import Any
 
+import pytest
 import zmq
 
+import hapticore.tasks.timer as timer_module
+from hapticore.audio.mock import MockAudio
 from hapticore.core.messaging import EventPublisher, make_ipc_address
 from hapticore.display.mock import MockDisplay
-from hapticore.audio.mock import MockAudio
 from hapticore.haptic.mock import MockHapticInterface
 from hapticore.sync.mock import MockSync
+from hapticore.tasks import center_out
 from hapticore.tasks.center_out import CenterOutTask
 from hapticore.tasks.controller import TaskController
 from hapticore.tasks.trial_manager import TrialManager
 
+TARGET = [0.08, 0.0]
+CENTER = [0.0, 0.0, 0.0]
+AT_TARGET = [0.08, 0.0, 0.0]
+AWAY = [0.04, 0.0, 0.0]  # outside the center, outside the target
 
-def _setup_center_out(
-    num_trials: int = 1,
-    hold_time: float = 0.01,
-    reach_timeout: float = 2.0,
-    iti_duration: float = 0.001,
-    start_trial: bool = True,
-) -> tuple[
-    CenterOutTask, TaskController, MockHapticInterface, MockSync,
-    MockDisplay, EventPublisher, TrialManager, zmq.Context,
-]:
-    """Create a fully wired CenterOutTask with mock hardware."""
-    task = CenterOutTask()
-    haptic = MockHapticInterface(initial_position=[0.1, 0.0, 0.0])
-    display = MockDisplay()
-    sync = MockSync()
-    audio = MockAudio()
 
-    ctx = zmq.Context()
-    address = make_ipc_address("co")
-    publisher = EventPublisher(ctx, address)
+class _FakeTime:
+    """Stand-in for the ``time`` module inside ``hapticore.tasks.timer``."""
 
-    conditions = [
-        {"target_id": i, "target_position": [0.08, 0.0]}
-        for i in range(num_trials)
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+
+class Rig:
+    """A CenterOutTask wired to mock hardware, driven tick by tick."""
+
+    def __init__(
+        self,
+        clock: _FakeTime,
+        params: dict[str, Any],
+        conditions: list[dict[str, Any]],
+    ) -> None:
+        self.clock = clock
+        self.task = CenterOutTask()
+        self.haptic = MockHapticInterface(initial_position=list(AWAY))
+        self.display = MockDisplay()
+        self.sync = MockSync()
+        self.audio = MockAudio()
+        self.ctx = zmq.Context()
+        self.publisher = EventPublisher(self.ctx, make_ipc_address("co"))
+        self.tm = TrialManager(
+            conditions=conditions,
+            block_size=len(conditions),
+            num_blocks=1,
+            randomization="sequential",
+        )
+        self.controller = TaskController(
+            task=self.task,
+            haptic=self.haptic,
+            display=self.display,
+            sync=self.sync,
+            audio=self.audio,
+            event_publisher=self.publisher,
+            trial_manager=self.tm,
+            params=params,
+            poll_rate_hz=1000.0,
+        )
+        self.visited: list[str] = []
+        original = self.controller._on_state_change
+
+        def record(event: Any) -> None:
+            self.visited.append(event.transition.dest)
+            original(event)
+
+        self.controller._on_state_change = record  # type: ignore[method-assign]
+        self.controller.setup()
+
+    def start(self) -> None:
+        assert self.controller.start_first_trial()
+
+    def at(self, position: list[float]) -> None:
+        """Place the hand and run one controller tick."""
+        self.haptic.set_position(list(position))
+        self.controller.tick()
+
+    def wait(self, seconds: float) -> None:
+        """Advance the fake clock and run one controller tick."""
+        self.clock.now += seconds
+        self.controller.tick()
+
+    def to_delay(self, hold: float) -> None:
+        self.at(CENTER)
+        assert self.task.state == "center_hold"
+        self.wait(hold)
+        assert self.task.state == "delay"
+
+    def to_go(self, hold: float, delay: float) -> None:
+        self.to_delay(hold)
+        self.wait(delay)
+        assert self.task.state == "go"
+
+    def to_target_hold(self, hold: float, delay: float) -> None:
+        self.to_go(hold, delay)
+        self.at(AWAY)
+        assert self.task.state == "moving"
+        self.at(AT_TARGET)
+        assert self.task.state == "target_hold"
+
+    @property
+    def outcomes(self) -> list[str]:
+        return [e["outcome"] for e in self.tm.get_trial_log()]
+
+    @property
+    def rewards(self) -> list[Any]:
+        return [a for n, a in self.sync._call_log if n == "deliver_reward"]
+
+    def field_commands(self) -> list[Any]:
+        return [c for c in self.haptic._command_log if c.method == "set_force_field"]
+
+    def close(self) -> None:
+        self.controller.teardown()
+        self.publisher.close()
+        self.ctx.term()
+
+
+_FAST = {
+    "center_hold_duration": 0.1,
+    "delay_duration": 0.2,
+    "target_hold_duration": 0.1,
+    "reach_timeout": 1.0,
+    "iti_duration": 0.3,
+    "error_timeout": 0.7,
+}
+
+
+@pytest.fixture()
+def clock(monkeypatch: pytest.MonkeyPatch) -> _FakeTime:
+    fake = _FakeTime()
+    monkeypatch.setattr(timer_module, "time", fake)
+    return fake
+
+
+@pytest.fixture()
+def make_rig(clock: _FakeTime) -> Iterator[Any]:
+    rigs: list[Rig] = []
+
+    def factory(num_trials: int = 2, **overrides: Any) -> Rig:
+        params = {**_FAST, **overrides}
+        conditions = [
+            {"target_id": i, "target_position": list(TARGET)} for i in range(num_trials)
+        ]
+        rig = Rig(clock, params, conditions)
+        rigs.append(rig)
+        rig.start()
+        return rig
+
+    yield factory
+    for rig in rigs:
+        rig.close()
+
+
+def test_successful_trial(make_rig: Any) -> None:
+    rig = make_rig(reward_ms=77)
+    rig.to_target_hold(0.1, 0.2)
+    rig.wait(0.1)
+    assert rig.task.state == "success"
+    assert rig.visited == [
+        "move_to_center", "center_hold", "delay", "go", "moving",
+        "target_hold", "success",
     ]
-    trial_manager = TrialManager(
-        conditions=conditions,
-        block_size=num_trials,
-        num_blocks=1,
-        randomization="sequential",
-    )
+    assert rig.sync._event_codes == [10, 11, 20, 30, 31, 40, 50]
+    assert rig.rewards == [77]
+    assert rig.audio._play_log == ["click"]
+    assert rig.outcomes == ["success"]
+    # The ITI separates trials.
+    rig.wait(0.29)
+    assert rig.task.state == "success"
+    rig.wait(0.02)
+    assert rig.task.state == "move_to_center"
+    assert rig.task.trial_number == 1
 
-    # Pass param overrides via the params argument
-    controller = TaskController(
-        task=task,
-        haptic=haptic,
-        display=display,
-        sync=sync,
-        audio=audio,
-        event_publisher=publisher,
-        trial_manager=trial_manager,
-        params={
-            "hold_time": hold_time,
-            "reach_timeout": reach_timeout,
-            "iti_duration": iti_duration,
+
+def test_display_sequence(make_rig: Any) -> None:
+    rig = make_rig()
+    log = rig.display._call_log
+    assert log[0] == ("clear", None)
+    assert ("update_scene", {"__cursor": {"visible": True}}) in log
+    assert set(rig.display._visible_stimuli) == {"center_target"}
+    rig.to_delay(0.1)
+    assert set(rig.display._visible_stimuli) == {"center_target", "peripheral_target"}
+    assert rig.display._visible_stimuli["peripheral_target"]["position"] == TARGET
+    rig.wait(0.2)
+    assert rig.task.state == "go"
+    assert set(rig.display._visible_stimuli) == {"peripheral_target"}
+    assert ("hide_stimulus", "center_target") in log
+
+
+def test_leaving_center_during_center_hold_restarts(make_rig: Any) -> None:
+    rig = make_rig()
+    rig.at(CENTER)
+    assert rig.task.state == "center_hold"
+    rig.at(AWAY)
+    assert rig.task.state == "move_to_center"
+    assert rig.tm.get_trial_log() == []
+    # The cancelled hold timer must not fire later.
+    rig.wait(5.0)
+    assert rig.task.state == "move_to_center"
+    rig.at(CENTER)
+    assert rig.task.state == "center_hold"
+    assert rig.sync._event_codes == [10, 11, 11]
+    shown = [c for c in rig.display._call_log if c[0] == "show_stimulus"]
+    assert len(shown) == 1
+    assert rig.display._call_log.count(("clear", None)) == 1
+
+
+def test_leaving_center_during_delay(make_rig: Any) -> None:
+    rig = make_rig()
+    rig.to_delay(0.1)
+    rig.at(AWAY)
+    assert rig.task.state == "broke_delay"
+    assert rig.outcomes == ["broke_delay"]
+    assert rig.sync._event_codes[-1] == 60
+    assert rig.rewards == []
+    failure = {"color": center_out.FAILURE_COLOR}
+    assert rig.display._call_log[-1] == (
+        "update_scene",
+        {
+            "center_target": failure,
+            "peripheral_target": failure,
+            "__cursor": {"visible": False},
         },
-        poll_rate_hz=1000.0,
     )
-    controller.setup()
-
-    if start_trial:
-        # Start the first trial manually for scripted testing
-        condition = trial_manager.advance()
-        if condition is not None:
-            task.trial_number = trial_manager.current_trial
-            task.on_trial_start(condition)
-            task.trigger("trial_begin")  # type: ignore[attr-defined]
-
-    return task, controller, haptic, sync, display, publisher, trial_manager, ctx
-
-
-class TestCenterOutCorrectSequence:
-    def test_full_correct_trial(self) -> None:
-        task, controller, haptic, sync, display, pub, tm, ctx = _setup_center_out(
-            hold_time=0.001, iti_duration=0.001,
-        )
-        try:
-            # After setup, task should be in move_to_center (first trial started)
-            assert task.state == "move_to_center"
-
-            # Move to center
-            haptic.set_position([0.0, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
-            assert task.state == "hold_center"
-
-            # Wait for hold timer
-            time.sleep(0.01)
-            expired = task.timer.check()
-            for name in expired:
-                task.trigger(name)
-            assert task.state == "reach"
-
-            # Move to target
-            haptic.set_position([0.08, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
-            assert task.state == "hold_target"
-
-            # Wait for hold timer
-            time.sleep(0.01)
-            expired = task.timer.check()
-            for name in expired:
-                task.trigger(name)
-            assert task.state == "success"
-
-            # Wait for trial_end timer
-            time.sleep(0.01)
-            expired = task.timer.check()
-            for name in expired:
-                task.trigger(name)
-            assert task.state == "iti"
-        finally:
-            controller.teardown()
-            pub.close()
-            ctx.term()
-
-    def test_set_force_field_on_move_to_center(self) -> None:
-        task, controller, haptic, sync, display, pub, tm, ctx = _setup_center_out()
-        try:
-            # After entering move_to_center, a set_force_field command should have been sent
-            cmds = [c for c in haptic._command_log if c.method == "set_force_field"]
-            assert len(cmds) >= 1
-            assert cmds[0].params["type"] == "spring_damper"
-        finally:
-            controller.teardown()
-            pub.close()
-            ctx.term()
+    # Recoloring must not re-show (a second show would log as an onset).
+    shown = [c for c in rig.display._call_log if c[0] == "show_stimulus"]
+    assert [c[1]["stim_id"] for c in shown] == ["center_target", "peripheral_target"]
+    # The penalty lasts error_timeout, not iti_duration.
+    rig.wait(0.5)
+    assert rig.task.state == "broke_delay"
+    rig.wait(0.3)
+    assert rig.task.state == "move_to_center"
+    assert rig.task.trial_number == 1
+    # The next trial start clears the penalty display.
+    assert set(rig.display._visible_stimuli) == {"center_target"}
+    assert rig.display._visible_stimuli["center_target"]["color"] == center_out.CENTER_COLOR
 
 
-class TestCenterOutTimeout:
-    def test_reach_timeout(self) -> None:
-        task, controller, haptic, sync, display, pub, tm, ctx = _setup_center_out(
-            hold_time=0.001, reach_timeout=0.01, iti_duration=0.001,
-        )
-        try:
-            assert task.state == "move_to_center"
-
-            # Move to center
-            haptic.set_position([0.0, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
-            assert task.state == "hold_center"
-
-            # Wait for hold
-            time.sleep(0.01)
-            expired = task.timer.check()
-            for name in expired:
-                task.trigger(name)
-            assert task.state == "reach"
-
-            # Don't move to target — wait for timeout
-            time.sleep(0.02)
-            expired = task.timer.check()
-            for name in expired:
-                task.trigger(name)
-            assert task.state == "timeout"
-        finally:
-            controller.teardown()
-            pub.close()
-            ctx.term()
+def test_reach_timer_starts_at_go_cue(make_rig: Any) -> None:
+    rig = make_rig(delay_duration=3.0, reach_timeout=1.0)
+    rig.to_go(0.1, 3.0)
+    rig.at(AWAY)
+    rig.at(AT_TARGET)
+    assert rig.task.state == "target_hold"
+    rig.wait(0.1)
+    assert rig.task.state == "success"
 
 
-class TestCenterOutBrokeHold:
-    def test_broke_hold_returns_to_move_to_center(self) -> None:
-        task, controller, haptic, sync, display, pub, tm, ctx = _setup_center_out(
-            hold_time=1.0,  # long hold so we can break it
-        )
-        try:
-            assert task.state == "move_to_center"
-
-            # Move to center
-            haptic.set_position([0.0, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
-            assert task.state == "hold_center"
-
-            # Move away during hold
-            haptic.set_position([0.1, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
-            assert task.state == "move_to_center"
-        finally:
-            controller.teardown()
-            pub.close()
-            ctx.term()
+def test_reach_timeout_hand_never_leaves_center(make_rig: Any) -> None:
+    rig = make_rig()
+    rig.to_go(0.1, 0.2)
+    rig.wait(0.9)
+    assert rig.task.state == "go"
+    rig.wait(0.2)
+    assert rig.task.state == "reach_timeout"
+    assert rig.outcomes == ["reach_timeout"]
+    assert rig.sync._event_codes[-1] == 61
+    assert rig.rewards == []
 
 
-class TestCenterOutBrokeTargetHold:
-    def test_broke_target_hold_returns_to_reach(self) -> None:
-        task, controller, haptic, sync, display, pub, tm, ctx = _setup_center_out(
-            hold_time=0.001,
-        )
-        try:
-            assert task.state == "move_to_center"
-
-            # Move to center
-            haptic.set_position([0.0, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
-            assert task.state == "hold_center"
-
-            # Complete center hold
-            time.sleep(0.01)
-            expired = task.timer.check()
-            for name in expired:
-                task.trigger(name)
-            assert task.state == "reach"
-
-            # Arrive at target
-            haptic.set_position([0.08, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
-            assert task.state == "hold_target"
-
-            # Move away from target before hold timer fires
-            haptic.set_position([0.5, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
-            assert task.state == "reach"
-        finally:
-            controller.teardown()
-            pub.close()
-            ctx.term()
-
-    def test_hold_target_break_cancels_hold_timer(self) -> None:
-        task, controller, haptic, sync, display, pub, tm, ctx = _setup_center_out(
-            hold_time=0.001,
-        )
-        try:
-            # Navigate to hold_target
-            haptic.set_position([0.0, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
-            time.sleep(0.01)
-            expired = task.timer.check()
-            for name in expired:
-                task.trigger(name)
-            haptic.set_position([0.08, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
-            assert task.state == "hold_target"
-
-            # hold_complete timer should be active
-            assert "hold_complete" in task.timer._timers
-
-            # Move away immediately — timer should be cancelled before it fires
-            haptic.set_position([0.5, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
-            assert task.state == "reach"
-            assert "hold_complete" not in task.timer._timers
-        finally:
-            controller.teardown()
-            pub.close()
-            ctx.term()
+def test_reach_timeout_hand_leaves_but_misses(make_rig: Any) -> None:
+    rig = make_rig()
+    rig.to_go(0.1, 0.2)
+    rig.at(AWAY)
+    assert rig.task.state == "moving"
+    rig.wait(0.9)
+    assert rig.task.state == "moving"
+    rig.wait(0.2)
+    assert rig.task.state == "reach_timeout"
+    assert rig.outcomes == ["reach_timeout"]
+    assert rig.sync._event_codes == [10, 11, 20, 30, 31, 61]
+    # Center target was hidden at go, so only the peripheral target is recolored.
+    assert rig.display._call_log[-1] == (
+        "update_scene",
+        {
+            "peripheral_target": {"color": center_out.FAILURE_COLOR},
+            "__cursor": {"visible": False},
+        },
+    )
+    shown = [c for c in rig.display._call_log if c[0] == "show_stimulus"]
+    assert [c[1]["stim_id"] for c in shown] == ["center_target", "peripheral_target"]
 
 
-class TestCenterOutEventCodes:
-    def test_event_codes_sent(self) -> None:
-        task, controller, haptic, sync, display, pub, tm, ctx = _setup_center_out(
-            hold_time=0.001, iti_duration=0.001,
-        )
-        try:
-            # move_to_center sends code 10
-            assert 10 in sync._event_codes
-
-            # Move through to reach
-            haptic.set_position([0.0, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
-            time.sleep(0.01)
-            expired = task.timer.check()
-            for name in expired:
-                task.trigger(name)
-
-            # reach sends code 20
-            assert 20 in sync._event_codes
-        finally:
-            controller.teardown()
-            pub.close()
-            ctx.term()
+def test_reach_timer_cancelled_on_target_acquisition(make_rig: Any) -> None:
+    rig = make_rig(target_hold_duration=5.0, reach_timeout=1.0)
+    rig.to_target_hold(0.1, 0.2)
+    rig.wait(2.0)
+    assert rig.task.state == "target_hold"
 
 
-class TestCenterOutTrialStartNormalization:
-    def test_on_trial_start_defaults_to_target_distance(self) -> None:
-        """Condition without target_position defaults to target_distance on X-axis."""
-        task, controller, haptic, sync, display, pub, tm, ctx = _setup_center_out(
-            start_trial=False
-        )
-        try:
-            condition: dict[str, Any] = {}  # No target_position
-            task.on_trial_start(condition)
-            assert task.current_condition["target_position"] == [0.08, 0.0, 0.0]
-        finally:
-            controller.teardown()
-            pub.close()
-            ctx.term()
-
-    def test_on_trial_start_extends_2d_to_3d(self) -> None:
-        """2D target_position is extended to 3D with Z=0."""
-        task, controller, haptic, sync, display, pub, tm, ctx = _setup_center_out(
-            start_trial=False
-        )
-        try:
-            condition: dict[str, Any] = {"target_position": [0.05, 0.03]}
-            task.on_trial_start(condition)
-            assert task.current_condition["target_position"] == [0.05, 0.03, 0.0]
-        finally:
-            controller.teardown()
-            pub.close()
-            ctx.term()
-
-    def test_on_trial_start_preserves_3d(self) -> None:
-        """3D target_position is unchanged."""
-        task, controller, haptic, sync, display, pub, tm, ctx = _setup_center_out(
-            start_trial=False
-        )
-        try:
-            condition: dict[str, Any] = {"target_position": [0.05, 0.03, 0.01]}
-            task.on_trial_start(condition)
-            assert task.current_condition["target_position"] == [0.05, 0.03, 0.01]
-        finally:
-            controller.teardown()
-            pub.close()
-            ctx.term()
+def test_leaving_target_during_target_hold(make_rig: Any) -> None:
+    rig = make_rig()
+    rig.to_target_hold(0.1, 0.2)
+    rig.at(AWAY)
+    assert rig.task.state == "broke_target_hold"
+    assert rig.outcomes == ["broke_target_hold"]
+    assert rig.sync._event_codes == [10, 11, 20, 30, 31, 40, 62]
+    assert rig.rewards == []
+    # It never goes back to reaching, even on re-entering the target.
+    rig.at(AT_TARGET)
+    assert rig.task.state == "broke_target_hold"
+    assert rig.sync._event_codes.count(30) == 1
+    rig.wait(0.71)
+    assert rig.task.state == "move_to_center"
 
 
-class TestCenterOutFullSession:
-    def test_10_trials_scripted(self) -> None:
-        """Run 10 trials with a scripted trajectory."""
-        task, controller, haptic, sync, display, pub, tm, ctx = _setup_center_out(
-            num_trials=10,
-            hold_time=0.001,
-            reach_timeout=2.0,
-            iti_duration=0.001,
-        )
-        try:
-            for _trial_idx in range(10):
-                # Already in move_to_center after trial_begin
-                assert task.state == "move_to_center"
+@pytest.mark.parametrize(("center_hold", "target_hold"), [(0.2, 2.0), (2.0, 0.2)])
+def test_holds_use_their_own_durations(
+    make_rig: Any, center_hold: float, target_hold: float,
+) -> None:
+    rig = make_rig(
+        center_hold_duration=center_hold,
+        target_hold_duration=target_hold,
+        reach_timeout=30.0,
+    )
+    rig.at(CENTER)
+    rig.wait(center_hold - 0.05)
+    assert rig.task.state == "center_hold"
+    rig.wait(0.1)
+    assert rig.task.state == "delay"
+    rig.wait(0.2)
+    rig.at(AWAY)
+    rig.at(AT_TARGET)
+    assert rig.task.state == "target_hold"
+    rig.wait(target_hold - 0.05)
+    assert rig.task.state == "target_hold"
+    rig.wait(0.1)
+    assert rig.task.state == "success"
 
-                # Move to center
-                haptic.set_position([0.0, 0.0, 0.0])
-                task.check_triggers(haptic.get_latest_state())
-                assert task.state == "hold_center"
 
-                # Wait for hold
-                time.sleep(0.01)
-                expired = task.timer.check()
-                for name in expired:
-                    task.trigger(name)
-                assert task.state == "reach"
+def test_catch_trial(make_rig: Any) -> None:
+    rig = make_rig(catch_trial=1, reward_ms=55)
+    rig.to_delay(0.1)
+    rig.wait(0.2)
+    assert rig.task.state == "catch_success"
+    assert rig.outcomes == ["catch_success"]
+    assert rig.sync._event_codes == [10, 11, 20, 51]
+    assert 30 not in rig.sync._event_codes
+    assert rig.rewards == [55]
+    assert rig.audio._play_log == ["click"]
+    assert not any(c[0] == "hide_stimulus" for c in rig.display._call_log)
+    rig.wait(0.31)
+    assert rig.task.state == "move_to_center"
 
-                # Move to target
-                haptic.set_position([0.08, 0.0, 0.0])
-                task.check_triggers(haptic.get_latest_state())
-                assert task.state == "hold_target"
 
-                # Wait for hold
-                time.sleep(0.01)
-                expired = task.timer.check()
-                for name in expired:
-                    task.trigger(name)
-                assert task.state == "success"
+def test_target_window_is_planar(make_rig: Any) -> None:
+    rig = make_rig(target_radius=0.015)
+    rig.to_go(0.1, 0.2)
+    rig.at(AWAY)
+    rig.at([TARGET[0], TARGET[1], 0.05])
+    assert rig.task.state == "target_hold"
 
-                # Wait for trial_end
-                time.sleep(0.01)
-                expired = task.timer.check()
-                for name in expired:
-                    task.trigger(name)
 
-                # _on_state_change sets _trial_ended flag; simulate main loop
-                # deferral by handling it here
-                assert task.state == "iti"
-                if controller._trial_ended:
-                    controller._trial_ended = False
-                    trial_log = tm.get_trial_log()
-                    outcome = trial_log[-1]["outcome"] if trial_log else ""
-                    task.on_trial_end(outcome)
-                    if not tm.is_complete:
-                        controller._start_next_trial()
+def test_center_window_is_planar(make_rig: Any) -> None:
+    rig = make_rig(center_radius=0.012)
+    rig.at([0.0, 0.0, 0.05])
+    assert rig.task.state == "center_hold"
+    rig.wait(0.1)
+    assert rig.task.state == "delay"
+    rig.at([0.0, 0.0, -0.08])
+    assert rig.task.state == "delay"
 
-            assert tm.is_complete
-            log = tm.get_trial_log()
-            assert len(log) == 10
-            for entry in log:
-                assert entry["outcome"] == "success"
-        finally:
-            controller.teardown()
-            pub.close()
-            ctx.term()
+
+def test_only_channel_and_null_fields_are_sent(make_rig: Any) -> None:
+    rig = make_rig(num_trials=2, channel_stiffness=500.0, channel_damping=10.0)
+    rig.to_target_hold(0.1, 0.2)
+    rig.wait(0.1)
+    rig.wait(0.4)  # next trial starts
+    cmds = rig.field_commands()
+    assert len(cmds) == 2  # one per trial start, nothing during a trial
+    for cmd in cmds:
+        assert cmd.params["type"] == "composite"
+        fields = cmd.params["params"]["fields"]
+        assert fields == [
+            {
+                "type": "channel",
+                "params": {
+                    "axes": [2],
+                    "center": [0.0, 0.0, 0.0],
+                    "stiffness": 500.0,
+                    "damping": 10.0,
+                },
+            },
+            {"type": "null", "params": {}},
+        ]
+
+
+@pytest.mark.parametrize(
+    "target_position",
+    [None, [0.08, 0.0, 0.0], [0.08], [0.08, math.nan], [0.08, math.inf], ["a", 0.0]],
+)
+def test_bad_target_position_raises(make_rig: Any, target_position: Any) -> None:
+    rig = make_rig()
+    condition: dict[str, Any] = {"target_id": 0}
+    if target_position is not None:
+        condition["target_position"] = target_position
+    with pytest.raises(ValueError, match="target_position"):
+        rig.task.on_trial_start(condition)

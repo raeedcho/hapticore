@@ -70,7 +70,7 @@ _RIPPLE_TERMINATE_JOIN_TIMEOUT_S = 2.0
 # DataLoggerProcess timeouts.
 _DATA_LOGGER_READY_TIMEOUT_S = 5.0
 _DATA_LOGGER_READY_POLL_INTERVAL_S = 0.1
-_DATA_LOGGER_SUBSCRIPTION_GRACE_S = 0.05
+_DATA_LOGGER_HANDSHAKE_INTERVAL_S = 0.01
 _DATA_LOGGER_SHUTDOWN_TIMEOUT_S = 3.0
 _DATA_LOGGER_TERMINATE_JOIN_TIMEOUT_S = 2.0
 
@@ -594,8 +594,9 @@ class SessionManager:
         # Record segment metadata for the session receipt
         self._segments.append(seg.to_metadata(end_utc, end_trial))
 
-        # Stop DataLoggerProcess so files are flushed and closed
-        self._stop_data_logger()
+        # Wait for DataLoggerProcess to exit after stop_recording so its
+        # queued messages are written; shutdown is the fallback.
+        self._stop_data_logger(wait_for_stop=True)
 
         logger.info("Recording stopped: segment=%s", seg.label)
         self._current_segment = None
@@ -738,6 +739,7 @@ class SessionManager:
             haptic_state_address=make_ipc_address("hc_state"),
             haptic_command_address=make_ipc_address("hc_cmd"),
             display_event_address=make_ipc_address("hc_disp"),
+            sync_event_address=make_ipc_address("hc_sync"),
         )
         if self._config.haptic.backend == "dhd":
             zmq_cfg = zmq_cfg.model_copy(update={
@@ -900,12 +902,16 @@ class SessionManager:
         self._stop_data_logger()
 
         ready_event: multiprocessing.Event = multiprocessing.Event()  # type: ignore[type-arg]
+        subscribed_event: multiprocessing.Event = multiprocessing.Event()  # type: ignore[type-arg]
         proc = DataLoggerProcess(
             session_dir=segment_dir,
             session_id=file_prefix,
             zmq_config=self._zmq_config,
             ready_event=ready_event,
+            subscribed_event=subscribed_event,
             log_dir=self._log_dir(),
+            display_expected=self._config.display.backend == "psychopy",
+            sync_expected=self._config.sync.backend == "teensy",
         )
         self._data_logger_proc = proc
         self._data_logger_started = False
@@ -930,22 +936,45 @@ class SessionManager:
                 ready_event.wait(
                     timeout=min(_DATA_LOGGER_READY_POLL_INTERVAL_S, remaining),
                 )
+
+            # Files are open, but the logger's SUB may not have reached the
+            # publisher yet. Publish a handshake until it receives one.
+            while not subscribed_event.is_set():
+                if not proc.is_alive():
+                    raise RuntimeError(
+                        f"DataLoggerProcess died during startup "
+                        f"(exit code: {proc.exitcode})."
+                    )
+                if time.monotonic() >= deadline:
+                    raise RuntimeError(
+                        f"DataLoggerProcess became ready but did not receive "
+                        f"messages within {_DATA_LOGGER_READY_TIMEOUT_S}s."
+                    )
+                self._publish_session("logger_handshake")
+                subscribed_event.wait(timeout=_DATA_LOGGER_HANDSHAKE_INTERVAL_S)
         except Exception:
             self._stop_data_logger()
             raise
 
-        time.sleep(_DATA_LOGGER_SUBSCRIPTION_GRACE_S)
         logger.info(
             "DataLoggerProcess ready for segment (pid=%d)", proc.pid,
         )
 
-    def _stop_data_logger(self) -> None:
-        """Shut down DataLoggerProcess with the standard shutdown sequence."""
+    def _stop_data_logger(self, *, wait_for_stop: bool = False) -> None:
+        """Shut down DataLoggerProcess with the standard shutdown sequence.
+
+        With ``wait_for_stop=True``, first wait for the logger to exit on
+        its own after handling ``stop_recording``; only if it is still
+        alive request shutdown, then terminate.
+        """
         if self._data_logger_proc is None or not self._data_logger_started:
             return
         proc = self._data_logger_proc
-        proc.request_shutdown()
-        proc.join(timeout=_DATA_LOGGER_SHUTDOWN_TIMEOUT_S)
+        if wait_for_stop:
+            proc.join(timeout=_DATA_LOGGER_SHUTDOWN_TIMEOUT_S)
+        if proc.is_alive():
+            proc.request_shutdown()
+            proc.join(timeout=_DATA_LOGGER_SHUTDOWN_TIMEOUT_S)
         if proc.is_alive():
             proc.terminate()
             proc.join(timeout=_DATA_LOGGER_TERMINATE_JOIN_TIMEOUT_S)

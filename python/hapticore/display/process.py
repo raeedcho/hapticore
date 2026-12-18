@@ -22,7 +22,14 @@ import zmq
 
 from hapticore.core.config import DisplayConfig, ZMQConfig
 from hapticore.core.log_setup import setup_child_logging
-from hapticore.core.messages import TOPIC_DISPLAY, TOPIC_EVENT, TOPIC_STATE, TrialEvent, serialize
+from hapticore.core.messages import (
+    TOPIC_DISPLAY,
+    TOPIC_EVENT,
+    TOPIC_STATE,
+    DisplayFlip,
+    DisplayHeartbeat,
+    serialize,
+)
 from hapticore.core.messaging import drain_sub_messages
 from hapticore.core.process_watchdog import start_parent_watchdog
 from hapticore.display._x11 import restore_pointer_focus
@@ -145,6 +152,9 @@ class DisplayProcess(multiprocessing.Process):
     # Prevents runaway cursor if the haptic server disconnects or stalls.
     _MAX_INTERP_DT: float = 1.0 / 200.0
 
+    # Period of DisplayHeartbeat messages on display_event_address.
+    _HEARTBEAT_INTERVAL_S: float = 0.1
+
     # Sleep duration for headless mode throttle (~60 Hz).
     _HEADLESS_FRAME_SLEEP: float = 1.0 / 60.0
 
@@ -162,22 +172,40 @@ class DisplayProcess(multiprocessing.Process):
         latest_state: dict[str, Any] | None = None
         state_receive_time: float = time.monotonic()
         interpolation_enabled = self._display_config.cursor_interpolation
+        flip_sequence = 0
+        next_heartbeat = time.monotonic()
 
         while not self._shutdown.is_set():
+            # 0. Heartbeat, so subscribers can prove the stream is live
+            now = time.monotonic()
+            if now >= next_heartbeat:
+                with contextlib.suppress(zmq.Again):
+                    timing_pub.send_multipart(
+                        [TOPIC_EVENT, serialize(DisplayHeartbeat(timestamp=now))],
+                        zmq.NOBLOCK,
+                    )
+                next_heartbeat = now + self._HEARTBEAT_INTERVAL_S
+
             # 1. Drain display commands and dispatch
             display_msgs = drain_sub_messages(display_sub)
-            shown_stim_ids: list[str] = []
+            changes: list[dict[str, Any]] = []
             command_timestamp: float | None = None
+            any_applied = False
             for cmd in display_msgs:
-                result = self._handle_display_command(scene, cmd)
-                if result is not None:
-                    shown_stim_ids.append(result)
-                    if command_timestamp is None:
-                        command_timestamp = cmd.get("timestamp", time.monotonic())
+                applied = self._handle_display_command(scene, cmd)
+                if applied is not None:
+                    any_applied = True
+                    changes.extend(applied)
+                    cmd_ts = cmd.get("timestamp", time.monotonic())
+                    if command_timestamp is None or cmd_ts < command_timestamp:
+                        command_timestamp = cmd_ts
 
-            # Trigger photodiode on stimulus onset
-            if shown_stim_ids and photodiode is not None:
+            # Toggle the photodiode on every frame with an applied command
+            photodiode_state: int | None = None
+            if any_applied and photodiode is not None:
                 photodiode.trigger()
+                if self._display_config.photodiode_enabled:
+                    photodiode_state = 1 if photodiode.is_white else 0
 
             # 2. Drain haptic state — keep only the latest
             state_msgs = drain_sub_messages(state_sub)
@@ -238,25 +266,22 @@ class DisplayProcess(multiprocessing.Process):
             if self._headless:
                 time.sleep(self._HEADLESS_FRAME_SLEEP)
 
-            # 6. Publish stimulus_onset timing event if any "show" commands
-            if shown_stim_ids and flip_time:
-                onset_ts = flip_time[0]
-                cmd_ts = command_timestamp if command_timestamp is not None else onset_ts
-                event = TrialEvent(
-                    timestamp=onset_ts,
-                    event_name="stimulus_onset",
-                    event_code=0,
-                    trial_number=-1,
-                    data={
-                        "stim_ids": shown_stim_ids,
-                        "command_timestamp": cmd_ts,
-                        "onset_timestamp": onset_ts,
-                        "onset_delay": onset_ts - cmd_ts,
-                    },
+            # 6. Publish one DisplayFlip per changed frame
+            if any_applied:
+                flip_ts = flip_time[0] if flip_time else time.monotonic()
+                flip = DisplayFlip(
+                    timestamp=flip_ts,
+                    sequence=flip_sequence,
+                    command_timestamp=(
+                        command_timestamp if command_timestamp is not None else flip_ts
+                    ),
+                    photodiode=photodiode_state,
+                    changes=changes,
                 )
+                flip_sequence += 1
                 with contextlib.suppress(zmq.Again):
                     timing_pub.send_multipart(
-                        [TOPIC_EVENT, serialize(event)], zmq.NOBLOCK,
+                        [TOPIC_EVENT, serialize(flip)], zmq.NOBLOCK,
                     )
 
     @staticmethod
@@ -276,26 +301,33 @@ class DisplayProcess(multiprocessing.Process):
         vel = state.get("velocity", [0.0, 0.0, 0.0])
         return [pos[0] + vel[0] * dt, pos[1] + vel[1] * dt]
 
-    def _handle_display_command(self, scene: SceneManager, cmd: dict[str, Any]) -> str | None:
+    def _handle_display_command(
+        self, scene: SceneManager, cmd: dict[str, Any],
+    ) -> list[dict[str, Any]] | None:
         """Dispatch a single display command to the SceneManager.
 
         Spatial parameters in ``"show"`` and ``"update_scene"`` commands are
         passed in meters-space directly to SceneManager, which converts
         internally to display cm.
 
-        Returns the stim_id for successful ``"show"`` commands, ``None`` otherwise.
+        Returns the list of ``{"action", "stim_id"}`` changes the command
+        applied, or ``None`` if it was unknown or raised.
         """
         action = cmd.get("action")
+        changes: list[dict[str, Any]] = []
         try:
             if action == "show":
                 stim_id = cmd["stim_id"]
                 params = cmd.get("params", {})  # pass meters-space directly
                 scene.show(stim_id, params)
-                return stim_id
+                changes.append({"action": "show", "stim_id": stim_id})
             elif action == "hide":
-                scene.hide(cmd.get("stim_id", ""))
+                stim_id = cmd.get("stim_id", "")
+                scene.hide(stim_id)
+                changes.append({"action": "hide", "stim_id": stim_id})
             elif action == "clear":
                 scene.clear()
+                changes.append({"action": "clear", "stim_id": None})
             elif action == "update_scene":
                 params = cmd.get("params", {})
                 # Handle cursor visibility as a special key before
@@ -303,13 +335,17 @@ class DisplayProcess(multiprocessing.Process):
                 cursor_cmd = params.pop("__cursor", None)
                 if cursor_cmd is not None and "visible" in cursor_cmd:
                     scene.set_cursor_visible(cursor_cmd["visible"])
+                    changes.append({"action": "update", "stim_id": "__cursor"})
                 for stim_id, stim_params in params.items():
                     scene.update(stim_id, stim_params)  # pass meters-space directly
+                    changes.append({"action": "update", "stim_id": stim_id})
             else:
                 logger.warning("Unknown display action: %r", action)
+                return None
         except Exception:
             logger.exception("Error handling display command: %r", cmd)
-        return None
+            return None
+        return changes
 
     def _create_window(self, visual_module: Any) -> Window:
         """Create a PsychoPy Window from the display configuration."""

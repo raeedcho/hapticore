@@ -31,6 +31,7 @@ class ZMQConfig(BaseModel):
     haptic_state_address: str = "ipc:///tmp/hapticore_haptic_state"
     haptic_command_address: str = "ipc:///tmp/hapticore_haptic_cmd"
     display_event_address: str = "ipc:///tmp/hapticore_display_events"
+    sync_event_address: str = "ipc:///tmp/hapticore_sync_events"
     transport: str = "ipc"
 
 

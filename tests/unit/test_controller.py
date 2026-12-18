@@ -1235,14 +1235,14 @@ class TestDistributionErrorMessage:
         try:
             with pytest.raises(ParamUpdateError) as exc_info:
                 controller.request_param_updates(
-                    {"hold_time": {"type": "uniform", "low": 0.7, "high": 0.3}},
+                    {"center_hold_duration": {"type": "uniform", "low": 0.7, "high": 0.3}},
                 )
         finally:
             controller.teardown()
-        message = exc_info.value.errors["hold_time"]
+        message = exc_info.value.errors["center_hold_duration"]
         assert "\n" not in message
         assert "errors.pydantic.dev" not in message
         assert message == (
-            "Parameter 'hold_time': invalid distribution: uniform: Value error, "
+            "Parameter 'center_hold_duration': invalid distribution: uniform: Value error, "
             "low must be less than high (got low=0.7, high=0.3)"
         )

@@ -17,8 +17,12 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import msgpack
+import zmq
+
 from hapticore.core.config import DisplayConfig, ZMQConfig
 from hapticore.core.interfaces import DisplayInterface
+from hapticore.core.messages import TOPIC_EVENT, DisplayFlip, deserialize
 from hapticore.core.messaging import EventPublisher
 
 if TYPE_CHECKING:
@@ -28,13 +32,73 @@ __all__ = ["make_display_interface"]
 
 logger = logging.getLogger(__name__)
 
-# Time PsychoPy takes to create the window and bind its ZMQ sockets before
-# we can send the first command. Longer on macOS than Linux.
-_DISPLAY_STARTUP_DELAY_S = 1.5
+# Longest we wait for the display to prove its command path works (PsychoPy
+# window creation can be slow). Same allowance as the workspace mirror.
+_DISPLAY_READY_TIMEOUT_S = 10.0
+
+# Period of the clear() probes sent while waiting for the first DisplayFlip.
+_DISPLAY_READY_PROBE_PERIOD_S = 0.05
 
 # Time we'll wait for DisplayProcess.join() before falling back to terminate().
 _DISPLAY_SHUTDOWN_TIMEOUT_S = 5.0
 _DISPLAY_TERMINATE_JOIN_TIMEOUT_S = 2.0
+
+
+def _wait_for_display_ready(
+    proc: DisplayProcess,
+    client: DisplayInterface,
+    event_address: str,
+) -> None:
+    """Block until a ``clear`` sent through ``client`` comes back as a flip.
+
+    Publishes ``clear()`` every 50 ms until a ``DisplayFlip`` whose changes
+    include a ``clear`` arrives on ``event_address``. That proves the
+    main-to-display command path works end to end. Heartbeats are ignored
+    because they only prove the display-to-main direction.
+
+    Raises:
+        RuntimeError: If the process exits during the wait, or no flip
+            arrives within ``_DISPLAY_READY_TIMEOUT_S``.
+    """
+    ctx = zmq.Context()
+    # RECONNECT_IVL must be set before connect(); EventSubscriber doesn't
+    # expose it, and the default 100 ms can add that much to startup.
+    sub = ctx.socket(zmq.SUB)
+    sub.setsockopt(zmq.LINGER, 0)
+    sub.setsockopt(zmq.RECONNECT_IVL, 10)
+    sub.connect(event_address)
+    sub.subscribe(TOPIC_EVENT)
+    try:
+        deadline = time.monotonic() + _DISPLAY_READY_TIMEOUT_S
+        while True:
+            if not proc.is_alive():
+                raise RuntimeError(
+                    "DisplayProcess exited during startup "
+                    f"(exit code {proc.exitcode})."
+                )
+            if time.monotonic() >= deadline:
+                raise RuntimeError(
+                    "DisplayProcess did not confirm a display command "
+                    f"within {_DISPLAY_READY_TIMEOUT_S}s."
+                )
+            client.clear()
+            poll_end = time.monotonic() + _DISPLAY_READY_PROBE_PERIOD_S
+            while True:
+                remaining_ms = max(0, int((poll_end - time.monotonic()) * 1000))
+                if not sub.poll(remaining_ms):
+                    break
+                _topic, payload = sub.recv_multipart()
+                if msgpack.unpackb(payload, raw=False).get("__msg_type__") != "DisplayFlip":
+                    continue  # heartbeat or other message type
+                flip = deserialize(payload, DisplayFlip)
+                if any(
+                    isinstance(c, dict) and c.get("action") == "clear"
+                    for c in flip.changes
+                ):
+                    return
+    finally:
+        sub.close()
+        ctx.term()
 
 
 @contextmanager
@@ -49,13 +113,16 @@ def make_display_interface(
     """Construct a DisplayInterface from a resolved DisplayConfig.
 
     Yields a DisplayInterface implementation. For ``backend="psychopy"``,
-    spawns a ``DisplayProcess`` on entry and tears it down on exit. For
-    ``backend="mock"``, yields a ``MockDisplay`` with no subprocess.
+    spawns a ``DisplayProcess`` on entry and tears it down on exit, and
+    blocks until a display command round-trips (a ``clear`` comes back as a
+    ``DisplayFlip``), so the first command the caller sends is not dropped.
+    For ``backend="mock"``, yields a ``MockDisplay`` with no subprocess.
 
     Args:
         cfg: Resolved ``DisplayConfig``.
         zmq_cfg: ZMQ address configuration. Only consulted for
-            ``backend="psychopy"`` (passed to ``DisplayProcess``).
+            ``backend="psychopy"`` (passed to ``DisplayProcess``);
+            ``display_event_address`` is also used for the startup wait.
         publisher: Shared ``EventPublisher`` used by ``DisplayClient`` to
             publish display commands. Required for ``backend="psychopy"``;
             unused for ``backend="mock"`` but the kwarg is required so
@@ -65,6 +132,8 @@ def make_display_interface(
         log_dir: Directory for ``display.log``; ``None`` logs to stderr only.
 
     Raises:
+        RuntimeError: For ``psychopy``, if the process exits during startup
+            or nothing comes back within ``_DISPLAY_READY_TIMEOUT_S``.
         ValueError: If ``cfg.backend`` is not one of the supported values.
     """
     if cfg.backend == "mock":
@@ -84,11 +153,9 @@ def make_display_interface(
         try:
             proc.start()
             proc_started = True
-            # PsychoPy takes ~1s to create the window and bind its ZMQ
-            # sockets. Without this sleep, the first command arrives before
-            # the subscriber is ready and gets silently dropped.
-            time.sleep(_DISPLAY_STARTUP_DELAY_S)
-            yield DisplayClient(publisher)
+            client = DisplayClient(publisher)
+            _wait_for_display_ready(proc, client, zmq_cfg.display_event_address)
+            yield client
         finally:
             if proc_started:
                 proc.request_shutdown()

@@ -117,6 +117,8 @@ The 1 Hz sync uses one Teensy output pin split to both recording systems with a 
 - `E<code>` — emit a behavioral event code (8-bit parallel, per ADR-014)
 - `R<duration_ms>` — pulse reward TTL for specified duration; ignored while a reward is already in progress
 
+Every line `SyncProcess` writes, including the `S0` and `T0` it sends on shutdown, goes through one write method. Right after the write returns, it publishes a `TeensyCommand` (`timestamp` from `time.monotonic()`, a `sequence` counter from 0 so gaps reveal dropped messages, and the `command` without its newline) on the `b"event"` topic of a dedicated `sync_event_address` PUB socket, plus a `SyncHeartbeat` every 100 ms so subscribers can prove the subscription is live. `DataLoggerProcess` writes each `TeensyCommand` to `{prefix}_teensy_commands.tsv`; heartbeats are never written. Offline alignment matches each `E` line to its strobe in the neural recording. A session without a `SyncProcess` (mock sync) gets a header-only file.
+
 #### Firmware location
  
 Teensy firmware lives in `hapticore/firmware/teensy/` and builds with PlatformIO, which pixi installs (see `firmware/teensy/README.md`). The firmware, event code definitions, and `SyncProcess` are maintained together in the monorepo because they share message schemas and must evolve atomically (see ADR-006, ADR-013).
@@ -159,7 +161,7 @@ All processes communicate via ZeroMQ with msgpack serialization. See ADR-001 for
 
 ### Task controller
 
-The `TaskController` process is the experiment orchestrator. It creates a `transitions.Machine` from the task's declared STATES and TRANSITIONS, wires `on_enter_<state>`/`on_exit_<state>` callbacks, and runs a main loop that polls ZeroMQ for haptic state and dispatches state machine triggers. Every state transition publishes an event on the bus and sends an event code through the SyncProcess. The production path selects between `HapticClient` (real delta.3, and mock C++ server for laptop development with `dhd.mouse_input=True`) and `MockHapticInterface` (CI/simulation) via the `backend` field of `HapticConfig`, using the `make_haptic_interface()` factory in `hapticore.haptic`. Laptop development uses `backend=dhd` with `dhd.mouse_input=True`, which starts a `MouseBridge` thread forwarding mouse positions to the mock C++ server. Both `HapticClient` and all mock interfaces satisfy the `HapticInterface` Protocol. The display path is selected analogously: `DisplayConfig.backend` chooses between `psychopy` (real `DisplayProcess` + `DisplayClient`) and `mock` (in-process `MockDisplay`), via the `make_display_interface()` factory in `hapticore.display`. The audio path is **in-process**: `AudioConfig.backend` chooses between `sounddevice` (real `AudioPlayer`) and `mock` (in-process `MockAudio`), via `make_audio_interface()` in `hapticore.audio`. Audio has no subprocess or ZMQ topic — `play_cue()` is a direct method call in the `TaskController` process that submits the pre-loaded buffer to PortAudio and returns immediately while the callback thread handles output.
+The `TaskController` process is the experiment orchestrator. It creates a `transitions.Machine` from the task's declared STATES and TRANSITIONS, wires `on_enter_<state>`/`on_exit_<state>` callbacks, and runs a main loop that polls ZeroMQ for haptic state and dispatches state machine triggers. Every state transition publishes an event on the bus. Event codes are not sent automatically: they come from explicit `sync.send_event_code()` calls in task callbacks, or from `sync.code_map.state_codes`, which is empty by default. The production path selects between `HapticClient` (real delta.3, and mock C++ server for laptop development with `dhd.mouse_input=True`) and `MockHapticInterface` (CI/simulation) via the `backend` field of `HapticConfig`, using the `make_haptic_interface()` factory in `hapticore.haptic`. Laptop development uses `backend=dhd` with `dhd.mouse_input=True`, which starts a `MouseBridge` thread forwarding mouse positions to the mock C++ server. Both `HapticClient` and all mock interfaces satisfy the `HapticInterface` Protocol. The display path is selected analogously: `DisplayConfig.backend` chooses between `psychopy` (real `DisplayProcess` + `DisplayClient`) and `mock` (in-process `MockDisplay`), via the `make_display_interface()` factory in `hapticore.display`. The audio path is **in-process**: `AudioConfig.backend` chooses between `sounddevice` (real `AudioPlayer`) and `mock` (in-process `MockAudio`), via `make_audio_interface()` in `hapticore.audio`. Audio has no subprocess or ZMQ topic — `play_cue()` is a direct method call in the `TaskController` process that submits the pre-loaded buffer to PortAudio and returns immediately while the callback thread handles output.
 
 **Hardware interface summary:**
 
@@ -180,11 +182,11 @@ PsychoPy runs in a dedicated process (`DisplayProcess`). OpenGL calls must happe
 - `"clear"` — remove all stimuli
 - `"update_scene"` — update properties of existing stimuli (`params` dict of `{stim_id: {property: value}}`)
 
-**Timing events:** On each `win.flip()` that follows a `"show"` command, a `stimulus_onset` event is published on the `b"event"` topic via the dedicated `display_event_address` PUB socket. This provides sub-frame onset timestamps for trial event logging.
+**Timing events:** After each `win.flip()` in which at least one display command (`show`, `hide`, `clear`, or `update_scene`, including `__cursor` visibility) was applied without raising, the display process publishes one `DisplayFlip` on the `b"event"` topic via the dedicated `display_event_address` PUB socket. It carries the flip time (`win.callOnFlip()`, `time.monotonic()`, the same clock as `events.tsv`), a `sequence` counter from 0 so gaps reveal dropped messages, the earliest `command_timestamp`, the `photodiode` state drawn in that frame (`1`/`0`, or `None` when disabled), and the ordered `changes` list. Frames with no applied command publish nothing. The process also publishes a `DisplayHeartbeat` every 100 ms on the same socket so subscribers can prove the subscription is live. `DataLoggerProcess` writes each `DisplayFlip` to `{prefix}_display.tsv` (columns `flip_time_s`, `sequence`, `command_time_s`, `photodiode`, `changes`); heartbeats are never written. Rows are matched to trials by timestamp.
 
 **Unit system:** All spatial values throughout the system — including display command parameters and `DisplayConfig` fields — use meters (SI). The PsychoPy window uses `units="cm"` internally. The `DisplayProcess` is the sole conversion boundary: it applies `display_scale` (a dimensionless workspace multiplier, default 1.0) and a fixed ×100 meters→cm factor to all spatial parameters before rendering. `display_offset` is in meters and specifies the display origin shift for co-location calibration. This conversion applies to haptic state cursor positions, field-state body positions, and all spatial parameters in `"show"` / `"update_scene"` display commands (`position`, `radius`, `width`, `height`, `start`, `end`, `vertices`). Non-spatial parameters (`color`, `opacity`, `orientation`, `line_width`) pass through unchanged. See ADR-011.
 
-**Photodiode patch:** A corner patch toggles black/white on stimulus onset (`"show"` commands) for hardware timing verification. Drawn last, on top of all stimuli. Configured via `DisplayConfig.photodiode_enabled` and `photodiode_corner`.
+**Photodiode patch:** A corner patch toggles black/white on every frame in which at least one display command was applied, so every changed frame yields exactly one photodiode edge and one `display.tsv` row. Frames with no applied command don't toggle. The photodiode, recorded on the Teensy uplink and the neural recording systems, validates the 1 Hz sync alignment. Drawn last, on top of all stimuli. Configured via `DisplayConfig.photodiode_enabled` and `photodiode_corner`.
 
 **Field-state rendering:** The frame loop dispatches to field-specific renderers based on `active_field` in the haptic state, but only updates positions of stimuli that already exist. Tasks are responsible for creating and removing field-state visuals via `display.show_cart_pendulum()` / `display.hide_cart_pendulum()` or `display.show_physics_bodies()` / `display.hide_physics_bodies()`. This decouples visual lifecycle from the haptic field — a task can show the pendulum visuals during a preview state while the field is still `null`, or hide visuals during a "blind" condition without changing the haptic field.
 
@@ -224,16 +226,23 @@ Offline alignment extracts sync edges from each system (emitted by the Teensy sy
 ├── logs/                     # one file per process: main.log, display.log, sync.log, ripple.log, data_logger.log, status_dashboard.log, workspace_mirror.log, haptic_server.log
 └── {segment}/                # seg-001, seg-002, … or a custom label
     ├── segment_receipt.json  # config snapshot, trial summary, and recording settings for this segment
+├── session_receipt.json                # timing, config snapshot, segment list, trial summary; parameter changes are in each segment's *_params.tsv
+├── notes.tsv                           # experimenter notes (timestamp_s, time_utc, trial_number, segment, text), written by SessionManager
+├── logs/                               # one file per process: main.log, display.log, sync.log, ripple.log, data_logger.log, status_dashboard.log, workspace_mirror.log, haptic_server.log
+└── {segment}/                          # seg-001, seg-002, … or a custom label
+    ├── segment_receipt.json            # config snapshot, trial summary, and recording settings for this segment
     ├── behavior/
-    │   ├── *_events.tsv      # all state transitions and events
-    │   ├── *_trials.tsv      # per-trial summary, including the parameter values each trial used
-    │   ├── *_params.tsv      # applied parameter changes (timestamp, first trial using the new value, param, old/new value as JSON)
-    │   ├── *_haptic.bin      # high-rate haptic state (float64)
-    │   └── *_haptic.json     # haptic binary sidecar (columns, dtype, sample count)
+    │   ├── *_events.tsv                # all state transitions and events
+    │   ├── *_trials.tsv                # per-trial summary, including the parameter values each trial used
+    │   ├── *_params.tsv                # applied parameter changes (timestamp, first trial using the new value, param, old/new value as JSON)
+    │   ├── *_display.tsv               # one row per changed display frame (flip time, sequence, command time, photodiode state, changes as JSON)
+    │   ├── *_teensy_commands.tsv       # one row per line written to the Teensy (time, sequence, command); header only with mock sync
+    │   ├── *_haptic.bin                # high-rate haptic state (float64)
+    │   └── *_haptic.json               # haptic binary sidecar (columns, dtype, sample count)
     ├── neural/
-    │   ├── ripple/           # Trellis NEV/NS* files (created when Ripple is configured)
-    │   └── spikeglx/         # SpikeGLX binary files (planned)
-    └── sync/                 # extracted sync edges, *_sync_edges.tsv (planned)
+    │   ├── ripple/                     # Trellis NEV/NS* files (created when Ripple is configured)
+    │   └── spikeglx/                   # SpikeGLX binary files (planned)
+    └── sync/                           # extracted sync edges, *_sync_edges.tsv (planned)
 ```
 
 `save_dir` must be a local disk: the main process writes `logs/main.log` synchronously on the Control Center's tick thread. Files record `hapticore.*` loggers at DEBUG and all other loggers at WARNING; the console shows INFO and above. Each line carries the UTC time, the process's `time.monotonic()` value, level, process name, logger name, and message. Each file has a single writer (the per-segment `DataLoggerProcess` instances run one after another and append to `data_logger.log`). Logs are not rotated. Output that bypasses Python logging (PsychoPy, Qt, OpenGL drivers, xipppy, the C++ server) is not captured.

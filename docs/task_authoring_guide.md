@@ -26,14 +26,14 @@ config = load_config(
 
 ## Step 1: Define the task class
 
-Every task is a Python class that subclasses `BaseTask`. The class declares its structure using class-level attributes that Hapticore reads at runtime. Here is a minimal center-out reaching task:
+Every task is a Python class that subclasses `BaseTask`. The class declares its structure using class-level attributes that Hapticore reads at runtime. Here is a minimal center-out reaching task. It is a teaching example; the full delayed center-out task the lab runs is in `python/hapticore/tasks/center_out.py`:
 
 ```python
-"""Center-out reaching task with hold periods."""
+"""Minimal center-out reaching task with hold periods (teaching example)."""
 from __future__ import annotations
 from hapticore.tasks.base import BaseTask, ParamSpec
 
-class CenterOutTask(BaseTask):
+class SimpleCenterOutTask(BaseTask):
 
     PARAMS = {
         "num_targets": ParamSpec(type=int, default=8, min=1, max=32,
@@ -95,13 +95,7 @@ For each state, you can implement `on_enter_<state>()` and `on_exit_<state>()` m
 
 ```python
     def on_enter_move_to_center(self):
-        """Guide monkey to the center position."""
-        # Set a spring force field pulling toward center
-        self.set_field("spring_damper",{
-            "center": [0.0, 0.0, 0.0],
-            "stiffness": 200.0,  # N/m
-            "damping": 5.0,      # N·s/m
-        })
+        """Show the center target."""
         # Show the center target on display
         self.display.show_stimulus("center_target", {
             "type": "circle",
@@ -118,8 +112,6 @@ For each state, you can implement `on_enter_<state>()` and `on_exit_<state>()` m
 
     def on_enter_reach(self):
         """Go signal — show peripheral target, start timeout."""
-        # Remove the guiding spring, just keep workspace limits
-        self.set_field("null",{})
         # Get target position from current trial condition
         target_pos = self.current_condition["target_position"]
         self.display.show_stimulus("peripheral_target", {
@@ -177,9 +169,18 @@ experiment_name: "center_out_reaching"
 task:
   task_class: "hapticore.tasks.center_out.CenterOutTask"
   params:
-    num_targets: 8
-    target_distance: 0.08
-    hold_time: 0.5
+    center_radius: 0.012
+    target_radius: 0.012
+    center_hold_duration: {type: truncated_exponential, scale: 0.193, low: 0.2, high: 1.0}
+    delay_duration: {type: truncated_exponential, scale: 0.303, low: 0.3, high: 1.5}
+    reach_timeout: 1.5
+    target_hold_duration: {type: truncated_exponential, scale: 0.213, low: 0.2, high: 1.1}
+    catch_trial: {type: choice, values: [0, 1], weights: [0.975, 0.025]}
+    iti_duration: 0.3
+    error_timeout: 0.65
+    channel_stiffness: 800.0
+    channel_damping: 15.0
+    reward_ms: 100
   conditions:
     - {target_id: 0, target_position: [0.08, 0.0]}
     - {target_id: 1, target_position: [0.0566, 0.0566]}
@@ -194,7 +195,7 @@ task:
   randomization: "pseudorandom"
 ```
 
-Subject-specific overrides (e.g., different hold time for a new animal) go in a separate subject YAML:
+Subject-specific overrides (e.g., different hold durations for a new animal) go in a separate subject YAML:
 
 ```yaml
 # configs/subject/monkey_a.yaml
@@ -249,7 +250,7 @@ task:
     iti_duration: {type: truncated_normal, mean: 1.0, std: 0.2, low: 0.6, high: 1.4}
 ```
 
-The shipped tasks opt in only their timing parameters, so the block above applies to parameters they mark randomizable. A `choice` suits an `int` parameter that your own task marks randomizable. For example, if your task declares an `int` parameter `n_targets` with `randomizable=True` and `min`/`max` bounds, you could configure:
+The shipped tasks opt in only their timing parameters (and, for `CenterOutTask`, `catch_trial`), so the block above applies to parameters they mark randomizable. A `choice` suits an `int` parameter that your own task marks randomizable. For example, if your task declares an `int` parameter `n_targets` with `randomizable=True` and `min`/`max` bounds, you could configure:
 
 ```yaml
 task:
@@ -273,7 +274,7 @@ Config layers merge a spec key by key, like any other mapping. Overriding only `
 ### What the task sees
 
 - **One draw per trial.** The value is fixed before `on_trial_start()` and stays the same for the whole trial, including when a state is re-entered (for example after a broken hold). Two reads in one trial always agree.
-- **Independent values need independent parameters.** If two places in a trial must draw different values, declare two parameters. `CenterOutTask`'s two holds share `hold_time`, so they share one draw.
+- **Independent values need independent parameters.** If two places in a trial must draw different values, declare two parameters. The shipped `CenterOutTask` declares `center_hold_duration`, `delay_duration`, and `target_hold_duration` separately for this reason; `CupTask`'s two holds share `hold_time`, so they share one draw.
 - **`choice` versus conditions.** `choice` draws independently each trial and is not block-balanced. If you need balanced levels, put them in the `conditions` list instead.
 - **Before the first trial,** `self.params` holds the parameter's `default`.
 
@@ -612,7 +613,7 @@ Write a pytest test for your task:
 ```python
 def test_center_out_correct_trial(mock_hardware):
     """Verify state sequence for a correct trial."""
-    task = CenterOutTask()
+    task = SimpleCenterOutTask()
     task.setup(hardware=mock_hardware, params={"hold_time": 0.1}, ...)
 
     # Simulate: start trial

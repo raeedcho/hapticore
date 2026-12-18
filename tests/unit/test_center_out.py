@@ -216,7 +216,7 @@ def test_leaving_center_during_center_hold_restarts(make_rig: Any) -> None:
     assert rig.task.state == "move_to_center"
     rig.at(CENTER)
     assert rig.task.state == "center_hold"
-    assert rig.sync._event_codes == [10, 11, 11]
+    assert rig.sync._event_codes == [10, 11, 10, 11]
     shown = [c for c in rig.display._call_log if c[0] == "show_stimulus"]
     assert len(shown) == 1
     assert rig.display._call_log.count(("clear", None)) == 1
@@ -343,6 +343,17 @@ def test_holds_use_their_own_durations(
     assert rig.task.state == "target_hold"
     rig.wait(0.1)
     assert rig.task.state == "success"
+
+
+def test_trial_end_into_iti_sends_code_1(make_rig: Any) -> None:
+    rig = make_rig(num_trials=1)
+    rig.to_target_hold(0.1, 0.2)
+    rig.wait(0.1)
+    assert rig.task.state == "success"
+    assert rig.sync._event_codes[-1] == 50
+    rig.wait(0.5)
+    assert rig.task.state == "iti"
+    assert rig.sync._event_codes == [10, 11, 20, 30, 31, 40, 50, 1]
 
 
 def test_catch_trial(make_rig: Any) -> None:

@@ -1,10 +1,8 @@
 """SyncProcess — subprocess owning the Teensy serial connection.
 
-Subscribes to three topics:
+Subscribes to two topics:
 - TOPIC_SYNC: direct commands from the TeensySync shim (event codes,
   reward pulses, camera rate).
-- TOPIC_EVENT: StateTransition messages, for auto-emission of event
-  codes per the config's state_codes map.
 - TOPIC_SESSION: SessionControl messages, for session-level start/stop
   of sync pulses and camera trigger.
 
@@ -49,8 +47,8 @@ logger = logging.getLogger(__name__)
 class SyncProcess(multiprocessing.Process):
     """Subprocess that owns the Teensy USB serial connection.
 
-    Auto-emits event codes on state transitions, forwards explicit
-    commands from the ``TeensySync`` shim, and handles session-level
+    Forwards commands from the ``TeensySync`` shim (event codes, reward,
+    camera rate) and handles session-level
     start/stop of sync pulses and camera trigger via ``SessionControl``.
     """
 
@@ -118,7 +116,7 @@ class SyncProcess(multiprocessing.Process):
         sub = ctx.socket(zmq.SUB)
         sub.setsockopt(zmq.LINGER, 0)
         sub.connect(self._zmq_config.event_pub_address)
-        for topic in (TOPIC_SYNC, TOPIC_EVENT, TOPIC_SESSION):
+        for topic in (TOPIC_SYNC, TOPIC_SESSION):
             sub.subscribe(topic)
         sub.setsockopt(zmq.RCVHWM, 1000)
 
@@ -154,8 +152,6 @@ class SyncProcess(multiprocessing.Process):
                 try:
                     if topic == TOPIC_SYNC:
                         self._handle_sync_command(client, publisher, protocol, msg)
-                    elif topic == TOPIC_EVENT:
-                        self._handle_event(client, publisher, protocol, msg)
                     elif topic == TOPIC_SESSION:
                         self._handle_session_control(client, publisher, protocol, msg)
                 except Exception:
@@ -221,20 +217,6 @@ class SyncProcess(multiprocessing.Process):
             )
         else:
             logger.warning("Unknown TOPIC_SYNC action: %r", action)
-
-    def _handle_event(
-        self, client: Any, publisher: Any, protocol: Any, msg: dict[str, Any],
-    ) -> None:
-        """Auto-emit event codes on StateTransition messages per code_map."""
-        if msg.get("__msg_type__") != "StateTransition":
-            return
-        new_state = msg.get("new_state")
-        if new_state is None:
-            return
-        code = self._sync_config.code_map.state_codes.get(new_state)
-        if code is None:
-            return
-        self._write_command(client, publisher, protocol.format_event_code(code))
 
     def _handle_session_control(
         self, client: Any, publisher: Any, protocol: Any, msg: dict[str, Any],

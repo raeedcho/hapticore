@@ -134,6 +134,7 @@ class TestSessionSeed:
 class _ParamTask(BaseTask):
     PARAMS = {"hold_time": ParamSpec(type=float, default=0.5)}
     STATES = ["iti"]
+    STATE_CODES = {"iti": 1}
     TRANSITIONS: list[dict[str, Any]] = []
     INITIAL_STATE = "iti"
 

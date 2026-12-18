@@ -38,18 +38,6 @@ CENTER_COLOR: list[float] = [1.0, 1.0, 0.0]
 TARGET_COLOR: list[float] = [0.0, 1.0, 0.0]
 FAILURE_COLOR: list[float] = [0.6, 0.0, 1.0]
 
-CODE_MOVE_TO_CENTER = 10
-CODE_CENTER_HOLD = 11
-CODE_DELAY = 20
-CODE_GO = 30
-CODE_MOVING = 31
-CODE_TARGET_HOLD = 40
-CODE_SUCCESS = 50
-CODE_CATCH_SUCCESS = 51
-CODE_BROKE_DELAY = 60
-CODE_REACH_TIMEOUT = 61
-CODE_BROKE_TARGET_HOLD = 62
-
 _CENTER_ID = "center_target"
 _TARGET_ID = "peripheral_target"
 
@@ -131,6 +119,21 @@ class CenterOutTask(BaseTask):
         "broke_target_hold",
     ]
 
+    STATE_CODES = {
+        "iti": 1,
+        "move_to_center": 10,
+        "center_hold": 11,
+        "delay": 20,
+        "go": 30,
+        "moving": 31,
+        "target_hold": 40,
+        "success": 50,
+        "catch_success": 51,
+        "broke_delay": 60,
+        "reach_timeout": 61,
+        "broke_target_hold": 62,
+    }
+
     _TERMINAL_STATES = [
         "success",
         "catch_success",
@@ -208,11 +211,9 @@ class CenterOutTask(BaseTask):
         self._shown.clear()
         self.display.update_scene({"__cursor": {"visible": True}})
         self._show(_CENTER_ID, CENTER_POSITION, self.params["center_radius"], CENTER_COLOR)
-        self.sync.send_event_code(CODE_MOVE_TO_CENTER)
 
     def on_enter_center_hold(self, event: Any = None) -> None:
         self.timer.set("center_hold_done", self.params["center_hold_duration"])
-        self.sync.send_event_code(CODE_CENTER_HOLD)
 
     def on_enter_delay(self, event: Any = None) -> None:
         self._show(
@@ -223,37 +224,31 @@ class CenterOutTask(BaseTask):
         )
         name = "catch_delay_done" if self.params["catch_trial"] == 1 else "delay_done"
         self.timer.set(name, self.params["delay_duration"])
-        self.sync.send_event_code(CODE_DELAY)
 
     def on_enter_go(self, event: Any = None) -> None:
         """Go cue: hide the center target and start the reach timer."""
         self.display.hide_stimulus(_CENTER_ID)
         self._shown.discard(_CENTER_ID)
         self.timer.set("time_expired", self.params["reach_timeout"])
-        self.sync.send_event_code(CODE_GO)
-
-    def on_enter_moving(self, event: Any = None) -> None:
-        self.sync.send_event_code(CODE_MOVING)
 
     def on_enter_target_hold(self, event: Any = None) -> None:
         self.timer.cancel("time_expired")
         self.timer.set("target_hold_done", self.params["target_hold_duration"])
-        self.sync.send_event_code(CODE_TARGET_HOLD)
 
     def on_enter_success(self, event: Any = None) -> None:
-        self._reward_terminal("success", CODE_SUCCESS)
+        self._reward_terminal("success")
 
     def on_enter_catch_success(self, event: Any = None) -> None:
-        self._reward_terminal("catch_success", CODE_CATCH_SUCCESS)
+        self._reward_terminal("catch_success")
 
     def on_enter_broke_delay(self, event: Any = None) -> None:
-        self._failure_terminal("broke_delay", CODE_BROKE_DELAY)
+        self._failure_terminal("broke_delay")
 
     def on_enter_reach_timeout(self, event: Any = None) -> None:
-        self._failure_terminal("reach_timeout", CODE_REACH_TIMEOUT)
+        self._failure_terminal("reach_timeout")
 
     def on_enter_broke_target_hold(self, event: Any = None) -> None:
-        self._failure_terminal("broke_target_hold", CODE_BROKE_TARGET_HOLD)
+        self._failure_terminal("broke_target_hold")
 
     # --- Continuous trigger checking ---
 
@@ -303,7 +298,7 @@ class CenterOutTask(BaseTask):
         self._shown.add(stim_id)
         self.display.show_stimulus(stim_id, stim)
 
-    def _reward_terminal(self, outcome: str, code: int) -> None:
+    def _reward_terminal(self, outcome: str) -> None:
         self.timer.cancel_all()
         self.sync.deliver_reward(self.params["reward_ms"])
         self.audio.play_cue("click")
@@ -311,9 +306,8 @@ class CenterOutTask(BaseTask):
         self._shown.clear()
         self.log_trial(outcome=outcome)
         self.timer.set("trial_end", self.params["iti_duration"])
-        self.sync.send_event_code(code)
 
-    def _failure_terminal(self, outcome: str, code: int) -> None:
+    def _failure_terminal(self, outcome: str) -> None:
         self.timer.cancel_all()
         # One update_scene recolors in place; re-showing would log extra onsets.
         scene: dict[str, Any] = {
@@ -323,4 +317,3 @@ class CenterOutTask(BaseTask):
         self.display.update_scene(scene)
         self.log_trial(outcome=outcome)
         self.timer.set("trial_end", self.params["error_timeout"])
-        self.sync.send_event_code(code)

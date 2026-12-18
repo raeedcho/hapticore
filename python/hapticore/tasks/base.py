@@ -13,7 +13,7 @@ import time
 import uuid
 from abc import ABC
 from collections.abc import Callable
-from typing import Any
+from typing import Any, ClassVar
 
 from hapticore.core.messages import Command
 
@@ -74,6 +74,7 @@ class BaseTask(ABC):
         STATES: list[str]                — state machine states
         TRANSITIONS: list[dict]          — transitions library format
         INITIAL_STATE: str               — starting state name
+        STATE_CODES: dict[str, int]      — one event code (1-239) per state
 
     Subclasses MAY define:
         HARDWARE: dict[str, type]        — logical hardware role → Protocol type
@@ -87,6 +88,7 @@ class BaseTask(ABC):
     STATES: list[str]
     TRANSITIONS: list[dict[str, Any]]
     INITIAL_STATE: str
+    STATE_CODES: ClassVar[dict[str, int]] = {}
     HARDWARE: dict[str, type] = {}
 
     def setup(

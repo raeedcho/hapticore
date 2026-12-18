@@ -141,6 +141,19 @@ class CupTask(BaseTask):
         "timeout",
     ]
 
+    STATE_CODES = {
+        "iti": 1,
+        "move_to_left": 10,
+        "hold_left": 11,
+        "preview": 20,
+        "reach": 30,
+        "hold_right": 40,
+        "success": 50,
+        "spill": 60,
+        "timeout": 61,
+        "spill_end": 62,
+    }
+
     TRANSITIONS = [
         {"trigger": "trial_begin", "source": "iti", "dest": "move_to_left"},
         {"trigger": "at_left", "source": "move_to_left", "dest": "hold_left"},

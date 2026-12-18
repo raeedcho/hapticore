@@ -439,6 +439,24 @@ class TestSessionReceipt:
         assert hw["sync_backend"] == "mock"
         assert isinstance(hw["recording_systems"], list)
 
+    def test_session_receipt_lists_event_codes_sorted_by_code(
+        self, minimal_config: ExperimentConfig,
+    ) -> None:
+        from hapticore.tasks.center_out import CenterOutTask
+
+        mgr = SessionManager(minimal_config)
+        mgr.start()
+        mgr.stop()
+
+        assert mgr.session_dir is not None
+        with (mgr.session_dir / "session_receipt.json").open() as f:
+            receipt = json.load(f)
+        codes = receipt["event_codes"]
+        assert [e["code"] for e in codes] == sorted(CenterOutTask.STATE_CODES.values())
+        assert {e["kind"] for e in codes} == {"state"}
+        assert codes[0] == {"code": 1, "kind": "state", "name": "iti"}
+        assert {"code": 10, "kind": "state", "name": "move_to_center"} in codes
+
 
 # ---------------------------------------------------------------------------
 # TestRippleProcessIntegration
@@ -975,8 +993,13 @@ class TestMultiSegmentRecording:
                 "trial_summary",
                 "recording",
                 "hardware",
+                "event_codes",
             ):
                 assert key in receipt, f"Missing key: {key}"
+            codes = receipt["event_codes"]
+            assert [e["code"] for e in codes] == sorted(e["code"] for e in codes)
+            assert {"code": 11, "kind": "state", "name": "center_hold"} in codes
+            assert {e["kind"] for e in codes} == {"state"}
             assert receipt["session_id"] == mgr.session_id
             assert receipt["label"] == "seg-001"
             assert receipt["subject_id"] == "test-monkey"

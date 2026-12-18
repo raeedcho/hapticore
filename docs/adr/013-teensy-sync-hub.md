@@ -1,6 +1,6 @@
 # ADR-013: Teensy 4.1 as centralized sync hub
 
-**Status:** Accepted. The FT232H beam-break plan in "What stays out of the Teensy path" is superseded by ADR-019.
+**Status:** Accepted. The FT232H beam-break plan in "What stays out of the Teensy path" is superseded by ADR-019, and ADR-023 adds a Teensy-to-host direction to its serial protocol.
 **Date:** 2026-04-20
 **Context:** The rig needs hardware-timed TTL signals for several independent purposes: a continuous cross-system sync signal for offline alignment of Ripple and SpikeGLX (and, later, Neuropixels) data streams; frame-rate triggers for five Blackfly S cameras; behavioral event codes tagged into both neural recording streams; and reward TTL to the solenoid driver. Earlier planning (Phase 5A in the development roadmap) assumed these signals would come from Ripple Scout's digital I/O driven by `xipppy.digout()` calls from the Python task controller, with no new hardware required. Once camera triggering became a concrete requirement and Neuropixels integration moved onto the near-term roadmap, that plan no longer fit the problem.
 

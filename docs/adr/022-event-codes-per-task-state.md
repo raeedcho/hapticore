@@ -76,7 +76,7 @@ ADR-019, decided alongside this ADR, adds session phases that run around the tas
 
 **A reserved block for events outside any task.** Session phases span many trials and run around the task's machine, so no task's `STATE_CODES` can hold them. A reserved block keeps them distinct from every task's codes. Declaring them in the controller puts them in every receipt, and sending them through the same path gives them the same host-side records as state codes.
 
-**Only the host sends codes.** Every code in the NEV then has a line in `teensy_commands.tsv`, and the strobe queue that the alignment step models is the host's alone. Events the Teensy timestamps itself, such as ADR-019's handle edges, reach the neural clock through the uplink's echoes instead.
+**Only the host sends codes.** Every code in the NEV then has a line in `teensy_commands.tsv`, and the strobe queue that the alignment step models is the host's alone. Events the Teensy timestamps itself, such as ADR-019's handle edges, reach the neural clock through the uplink's echoes instead (ADR-023).
 
 ### Alternatives considered and rejected
 

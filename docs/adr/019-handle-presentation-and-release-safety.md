@@ -144,8 +144,8 @@ Safety is a session concern, kept separate from task logic. The TaskController r
   - Specific values are assigned in the session-phase issue.
 - **Phase records.** Each phase change is published as a new `SessionPhase` message carrying its code and logged to `events.tsv`. A framework code then has the same two host-side records as a state code: its `events.tsv` row and its line in `teensy_commands.tsv`.
 - **Handle state is not an event code.** In a session only the controller sends codes (ADR-022), so the Teensy never strobes codes of its own.
-  - The logger records every handle report in the Teensy report log, `{prefix}_teensy_reports.tsv`, which the uplink ADR defines. That log holds every report the Teensy sends, each with the Teensy's timestamp and the host's receipt time. When `SyncProcess` turns silence into a release, it adds a row stamped with host time only.
-  - Mapping Teensy time onto the neural clock is part of the uplink ADR. The uplink must provide that mapping, through strobe or sync echoes stamped with the Teensy's clock.
+  - The logger records every handle report in the Teensy report log, `{prefix}_teensy_reports.tsv`, which ADR-023 defines. That log holds every report the Teensy sends, each with the Teensy's timestamp and the host's receipt time. When `SyncProcess` turns silence into a release, it adds a row stamped with host time only.
+  - Mapping Teensy time onto the neural clock is part of ADR-023, the Teensy uplink, which provides it through strobe and sync echoes stamped with the Teensy's clock.
   - On the neural clock, the session's response to a release is marked by the `abort_timeout` phase code.
 
 ## Rationale
@@ -197,7 +197,7 @@ Safety is a session concern, kept separate from task logic. The TaskController r
   2. Session phases driven by Start/Stop and the mock handle state: phases, arming, field ownership, poses and glide settings in the DHD config, the cursor cue, and the framework codes with their `SessionPhase` records. It needs ADR-022's implementation first.
   3. The abort path against the mock: `_force_abort`, abort logging, `abort_timeout`, the presentation timeout, and `TrialManager` retry.
   4. Server: the startup and heartbeat-loss glides, the retract before shutdown, and passing the retract parameters at spawn.
-  5. The Teensy deadman input and upstream reporting, under the uplink ADR: firmware, serial protocol, `SyncProcess`, `SafetyState` on RC.1's sync socket, the Teensy report log, and the mock.
+  5. The Teensy deadman input and upstream reporting, under ADR-023: firmware, serial protocol, `SyncProcess`, `SafetyState` on RC.1's sync socket, the Teensy report log, and the mock.
   6. Stage 2.
 - **Testable without hardware.** The mock handle state must produce fresh holds without hardware.
   - By default it grabs automatically each time the handle is presented: released when `presenting` begins, held once the glide finishes.

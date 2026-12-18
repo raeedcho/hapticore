@@ -1,6 +1,7 @@
 #include <atomic>
 #include <cmath>
 #include <csignal>
+#include <cstdio>
 #include <cstdlib>
 #include <iostream>
 #include <memory>
@@ -68,6 +69,10 @@ void pack_active_field_result(msgpack::sbuffer& buf, const std::string& field_na
 } // namespace
 
 int main(int argc, char* argv[]) {
+    // Line-buffer stdout so each line reaches a redirected log file when
+    // printed, not when a buffer fills (a SIGKILL would lose the buffer).
+    std::setvbuf(stdout, nullptr, _IOLBF, 0);
+
     // Default parameters
     std::string pub_address = "ipc:///tmp/hapticore_haptic_state";
     std::string cmd_address = "ipc:///tmp/hapticore_haptic_cmd";

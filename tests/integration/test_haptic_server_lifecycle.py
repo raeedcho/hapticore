@@ -74,9 +74,9 @@ class TestHapticServerLifecycle:
         real_spawn = _spawn_haptic_server
 
         def _recording_spawn(
-            dhd_cfg: DhdConfig, z_cfg: ZMQConfig
+            dhd_cfg: DhdConfig, z_cfg: ZMQConfig, *, log_dir: Path | None = None,
         ) -> subprocess.Popen[bytes]:
-            proc = real_spawn(dhd_cfg, z_cfg)
+            proc = real_spawn(dhd_cfg, z_cfg, log_dir=log_dir)
             spawned_procs.append(proc)
             return proc
 
@@ -105,6 +105,26 @@ class TestHapticServerLifecycle:
                 break
             time.sleep(0.1)
         assert proc.poll() is not None, "Spawned server process is still alive after factory exit"
+
+    def test_factory_captures_server_output_in_log(self, tmp_path: Path) -> None:
+        """With log_dir, the real mock server's stdout lands in haptic_server.log."""
+        assert _SERVER_BINARY is not None  # guaranteed by pytestmark
+        cfg = _make_cfg(_SERVER_BINARY)
+        zmq_cfg = _make_zmq_cfg()
+        log_dir = tmp_path / "logs"
+        with make_haptic_interface(cfg, zmq_cfg, log_dir=log_dir) as haptic:
+            assert isinstance(haptic, HapticClient)
+            # Must appear while the server is still running: proves the
+            # server line-buffers stdout rather than flushing only on exit.
+            log_path = log_dir / "haptic_server.log"
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                if log_path.exists() and "Haptic server running." in log_path.read_text():
+                    break
+                time.sleep(0.05)
+            assert "Haptic server running." in log_path.read_text()
+        text = (log_dir / "haptic_server.log").read_text()
+        assert "Haptic server stopped." in text
 
     def test_factory_attaches_and_leaves_manual_server_running(self) -> None:
         """If a server is already running, factory attaches and leaves it alive on exit."""

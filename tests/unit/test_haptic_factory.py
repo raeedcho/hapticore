@@ -380,3 +380,102 @@ class TestSpawnHapticServer:
             _spawn_haptic_server(cfg, ZMQConfig())
         args: list[str] = mock_popen.call_args.args[0]
         assert "--no-gravity-comp" not in args
+
+
+def _make_stand_in(tmp_path: Path, exit_code: int = 0) -> Path:
+    """Executable stand-in server: one line on stdout, one on stderr."""
+    script = tmp_path / "fake_server.sh"
+    script.write_text(
+        "#!/bin/sh\n"
+        "echo STDOUT-LINE\n"
+        "echo STDERR-LINE >&2\n"
+        f"exit {exit_code}\n"
+    )
+    script.chmod(0o755)
+    return script
+
+
+class TestHapticServerLogCapture:
+    """The factory captures the spawned server's output in haptic_server.log."""
+
+    def test_log_dir_captures_stdout_and_stderr_after_header(self, tmp_path: Path) -> None:
+        from hapticore.haptic import _spawn_haptic_server
+
+        cfg = DhdConfig(server_binary=_make_stand_in(tmp_path), auto_calibrate=False)
+        log_dir = tmp_path / "logs"
+        proc = _spawn_haptic_server(cfg, ZMQConfig(), log_dir=log_dir)
+        proc.wait(timeout=10)
+        lines = (log_dir / "haptic_server.log").read_text().splitlines()
+        assert "Spawning haptic_server:" in lines[0]
+        assert "fake_server.sh" in lines[0]
+        assert "STDOUT-LINE" in lines[1:]
+        assert "STDERR-LINE" in lines[1:]
+
+    def test_no_log_dir_creates_no_file(self, tmp_path: Path) -> None:
+        from hapticore.haptic import _spawn_haptic_server
+
+        cfg = DhdConfig(server_binary=_make_stand_in(tmp_path), auto_calibrate=False)
+        proc = _spawn_haptic_server(cfg, ZMQConfig())
+        proc.wait(timeout=10)
+        assert not list(tmp_path.glob("**/haptic_server.log"))
+
+    def test_unopenable_log_warns_and_still_spawns(
+        self, tmp_path: Path, capfd: pytest.CaptureFixture[str],
+    ) -> None:
+        from hapticore.haptic import _spawn_haptic_server
+
+        cfg = DhdConfig(server_binary=_make_stand_in(tmp_path), auto_calibrate=False)
+        blocker = tmp_path / "not_a_dir"
+        blocker.write_text("x")  # log_dir under a regular file can't be created
+        proc = _spawn_haptic_server(cfg, ZMQConfig(), log_dir=blocker / "logs")
+        assert proc.wait(timeout=10) == 0
+        captured = capfd.readouterr()
+        assert "could not open" in captured.err
+        # Server inherited stdout/stderr.
+        assert "STDOUT-LINE" in captured.out
+
+    def test_early_exit_raises_promptly_with_code_and_log(self, tmp_path: Path) -> None:
+        cfg = HapticConfig(
+            backend="dhd",
+            dhd=DhdConfig(
+                server_binary=_make_stand_in(tmp_path, exit_code=3),
+                startup_timeout_s=60.0,
+                auto_calibrate=False,
+            ),
+        )
+        log_dir = tmp_path / "logs"
+        start = time.monotonic()
+        with patch("hapticore.haptic._haptic_server_alive", return_value=False):
+            with pytest.raises(RuntimeError) as excinfo:
+                with make_haptic_interface(cfg, ZMQConfig(), log_dir=log_dir):
+                    pass
+        assert time.monotonic() - start < 20.0
+        msg = str(excinfo.value)
+        assert "code 3" in msg
+        assert str(log_dir / "haptic_server.log") in msg
+        assert "STDOUT-LINE" in msg
+        assert "STDERR-LINE" in msg
+
+    def test_auto_calibrate_warning_logged_before_spawn(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        from hapticore.haptic import _spawn_haptic_server
+
+        cfg = DhdConfig(server_binary=_make_stand_in(tmp_path), auto_calibrate=True)
+        with caplog.at_level("WARNING", logger="hapticore.haptic"):
+            with patch("hapticore.haptic.subprocess.Popen") as mock_popen:
+                mock_popen.side_effect = lambda *a, **k: [
+                    r.getMessage() for r in caplog.records
+                ]
+                seen = _spawn_haptic_server(cfg, ZMQConfig())
+        assert any("keep hands clear" in m for m in seen)  # type: ignore[attr-defined]
+
+    def test_attach_logs_that_output_is_not_captured(
+        self, caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        cfg = HapticConfig(backend="dhd", dhd=DhdConfig())
+        with caplog.at_level("INFO", logger="hapticore.haptic"):
+            with patch("hapticore.haptic._haptic_server_alive", return_value=True):
+                with make_haptic_interface(cfg, ZMQConfig(), log_dir=Path("/unused")):
+                    pass
+        assert any("not captured" in r.getMessage() for r in caplog.records)

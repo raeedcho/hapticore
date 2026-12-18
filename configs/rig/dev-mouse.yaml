@@ -12,6 +12,7 @@ haptic:
     auto_start: true
     server_binary: cpp/haptic_server/build/dev-mock/haptic_server
     mouse_input: true
+    auto_calibrate: false  # the mock server's calibrate() is a no-op
 
 display:
   backend: psychopy  # mouse_input requires the real PsychoPy window

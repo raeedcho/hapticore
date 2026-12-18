@@ -10,7 +10,6 @@ Usage:
     python tools/teensy_bringup.py                   # run all steps
     python tools/teensy_bringup.py --step sync        # run one step
     python tools/teensy_bringup.py --port /dev/ttyACM1  # non-default port
-    python tools/teensy_bringup.py --step verify-xipppy  # automated via Scout
 
 Steps (in order):
     serial    — verify USB serial connection
@@ -19,7 +18,8 @@ Steps (in order):
     reward    — reward TTL on BNC Input 3
     events    — 8-bit parallel event codes on D-sub
     combined  — all signals simultaneously
-    verify-xipppy — automated readback via xipppy (requires Scout + xipppy)
+
+The automated check is the hardware suite: pixi run test-hardware -k teensy.
 
 See docs/teensy-bringup.md for the full wiring guide.
 """
@@ -31,6 +31,7 @@ import random
 import sys
 import time
 
+from hapticore.core.config import RippleRecordingConfig
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -95,6 +96,14 @@ def result(passed: bool, label: str) -> bool:
     tag = "PASS" if passed else "FAIL"
     print(f"\n  [{tag}] {label}")
     return passed
+
+
+def raw_parallel_value(code: int) -> int:
+    """Raw 16-bit parallel word Trellis shows for ``code``, for the default event_code_byte.
+
+    The documented cable is on D9-D16 (``high``), so the word is 256 x the code (ADR-020).
+    """
+    return code << 8 if RippleRecordingConfig().event_code_byte == "high" else code
 
 
 # ---------------------------------------------------------------------------
@@ -230,6 +239,9 @@ def step_events(port: str) -> bool:
     E1    = 00000001  (bit 0 only)
     E128  = 10000000  (bit 7 only)
     E0    = 00000000  (all low — may look like idle; verify event count)
+
+  Trellis shows the raw parallel word; the expected raw value of each
+  code is printed as it is sent.
     """)
 
     input("  Press Enter to start...")
@@ -247,6 +259,7 @@ def step_events(port: str) -> bool:
 
     for code, description in test_codes:
         print(f"\n  Sending E{code}  ({description})")
+        print(f"    Expected raw parallel value in Trellis: {raw_parallel_value(code)}")
         send(ser, f"E{code}")
         time.sleep(0.5)
 
@@ -301,7 +314,10 @@ def step_combined(port: str) -> bool:
         if event_idx < len(event_times) and elapsed >= event_times[event_idx]:
             code = event_codes[event_idx]
             send(ser, f"E{code}")
-            print(f"  [{elapsed:5.1f}s] Sent E{code}")
+            print(
+                f"  [{elapsed:5.1f}s] Sent E{code}  "
+                f"(expected raw value {raw_parallel_value(code)})"
+            )
             event_idx += 1
 
         # Send scheduled rewards
@@ -326,102 +342,6 @@ def step_combined(port: str) -> bool:
     )
 
 
-def step_verify_xipppy(port: str) -> bool:
-    """Step 7: Automated verification via xipppy digin()."""
-    section_header("Step 7: Automated verification via xipppy")
-
-    try:
-        import xipppy as xp  # noqa: PLC0415
-    except ImportError:
-        print("\n  xipppy is not installed. Skipping automated verification.")
-        print("  This step is optional — manual Trellis verification is sufficient.")
-        return result(True, "xipppy verification (skipped — not installed)")
-
-    import numpy as np  # noqa: PLC0415
-
-    all_passed = True
-
-    with xp.xipppy_open(use_tcp=True):
-
-        # --- Sync pulse ---
-        print("\n  Testing sync pulse via digin()...")
-        xp.digin(max_events=1024)  # drain buffer
-        send(ser, "S1")
-        time.sleep(5.5)
-        send(ser, "S0")
-        time.sleep(0.5)
-
-        n, events = xp.digin(max_events=1024)
-        # reason bitmask: 0x02 = SMA1 / BNC Input 1 on Scout
-        sma1_events = [e for e in events if e.reason & 0x02]
-        if len(sma1_events) >= 4:
-            timestamps = np.array([e.timestamp / 30000.0 for e in sma1_events])
-            intervals = np.diff(timestamps)
-            mean_period = float(np.mean(intervals))
-            std_period = float(np.std(intervals))
-            print(f"    Sync events: {len(sma1_events)}")
-            print(f"    Mean period: {mean_period:.4f} s (expect ~0.5 or ~1.0)")
-            print(f"    Std period:  {std_period:.6f} s")
-            # Accept ~0.5s (both edges) or ~1.0s (one edge) depending on Scout config
-            sync_ok = 0.4 <= mean_period <= 1.1 and std_period < 0.01
-        else:
-            print(f"    Only {len(sma1_events)} SMA1 events (expected >=4)")
-            sync_ok = False
-        all_passed &= result(sync_ok, "Sync pulse timing")
-
-        # --- Event codes ---
-        print("\n  Testing event codes via digin()...")
-        xp.digin(max_events=1024)  # drain
-        test_codes = [42, 170, 85, 255, 1, 128]
-        for code in test_codes:
-            send(ser, f"E{code}")
-            time.sleep(0.1)
-        time.sleep(0.5)
-
-        n, events = xp.digin(max_events=1024)
-        # reason bitmask: 0x01 = parallel port
-        parallel_events = [e for e in events if e.reason & 0x01]
-        received_codes = [e.parallel & 0xFF for e in parallel_events]
-        print(f"    Sent:     {test_codes}")
-        print(f"    Received: {received_codes}")
-        codes_ok = received_codes == test_codes
-        all_passed &= result(codes_ok, "Event code values")
-
-        # --- Reward ---
-        print("\n  Testing reward via digin()...")
-        xp.digin(max_events=1024)  # drain
-        send(ser, "R300")
-        time.sleep(1.0)
-
-        n, events = xp.digin(max_events=1024)
-        # reason bitmask: 0x08 = SMA3 / BNC Input 3 on Scout
-        sma3_events = [e for e in events if e.reason & 0x08]
-        print(f"    SMA3 events: {len(sma3_events)}")
-        # Expect at least one edge event; exact count depends on Scout sampling
-        reward_ok = len(sma3_events) >= 1
-        all_passed &= result(reward_ok, "Reward TTL detected")
-
-        # --- Camera trigger ---
-        print("\n  Testing camera trigger via digin()...")
-        xp.digin(max_events=1024)  # drain
-        send(ser, "C10")
-        send(ser, "T1")
-        time.sleep(3.0)
-        send(ser, "T0")
-        time.sleep(0.5)
-
-        n, events = xp.digin(max_events=1024)
-        # reason bitmask: 0x04 = SMA2 / BNC Input 2 on Scout
-        sma2_events = [e for e in events if e.reason & 0x04]
-        print(f"    SMA2 events: {len(sma2_events)} (expect ~30 at 10 Hz)")
-        camera_ok = 20 <= len(sma2_events) <= 40
-        all_passed &= result(camera_ok, "Camera trigger rate")
-
-        ser.close()  # type: ignore[union-attr]
-
-    return all_passed
-
-
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
@@ -433,7 +353,6 @@ STEPS = {
     "reward": step_reward,
     "events": step_events,
     "combined": step_combined,
-    "verify-xipppy": step_verify_xipppy,
 }
 
 STEP_ORDER = ["serial", "sync", "camera", "reward", "events", "combined"]

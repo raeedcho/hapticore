@@ -25,37 +25,12 @@ import zmq
 from hapticore.core.messages import Command
 from hapticore.haptic import HapticClient
 
+from .conftest import user_confirms
+
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-
-def user_confirms(prompt: str) -> bool:
-    """Ask the operator a yes/no question via terminal.
-
-    Accepts:
-    - y / yes  -> return True
-    - n / no   -> return False
-    - s / skip / q / quit -> skip the current test
-    Any other input will cause the prompt to be shown again.
-
-    Skips automatically when stdin is not a TTY (e.g. CI or missing ``-s``).
-    """
-    if not sys.stdin.isatty():
-        pytest.skip("Interactive test requires a TTY (run with -s)")
-    while True:
-        try:
-            response = input(f"\n>>> {prompt} [y/n/q]: ").strip().lower()
-        except EOFError:
-            pytest.skip("stdin closed — cannot prompt operator (run with -s)")
-        if response in ("y", "yes"):
-            return True
-        if response in ("n", "no"):
-            return False
-        if response in ("s", "skip", "q", "quit"):
-            pytest.skip("Operator skipped test before evaluation")
-        print("Please respond with 'y' or 'n' (or 's/q' to skip).")
 
 
 def _wait_for_enter_or_skip(msg: str) -> None:

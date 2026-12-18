@@ -21,6 +21,7 @@ and xipppy installed; see tests/hardware/test_teensy_firmware.py.
 from __future__ import annotations
 
 import os
+import sys
 import time
 import uuid
 from itertools import pairwise
@@ -267,9 +268,43 @@ def bench(teensy: TeensySerialClient, ripple: DiginRecorder) -> None:
         )
 
 
+@pytest.fixture
+def event_code_byte(request: pytest.FixtureRequest) -> EventCodeByte:
+    """The ``--event-code-byte`` option (ADR-020)."""
+    byte: EventCodeByte = request.config.getoption("--event-code-byte")
+    return byte
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+def user_confirms(prompt: str) -> bool:
+    """Ask the operator a yes/no question via terminal.
+
+    Accepts:
+    - y / yes  -> return True
+    - n / no   -> return False
+    - s / skip / q / quit -> skip the current test
+    Any other input will cause the prompt to be shown again.
+
+    Skips automatically when stdin is not a TTY (e.g. CI or missing ``-s``).
+    """
+    if not sys.stdin.isatty():
+        pytest.skip("Interactive test requires a TTY (run with -s)")
+    while True:
+        try:
+            response = input(f"\n>>> {prompt} [y/n/q]: ").strip().lower()
+        except EOFError:
+            pytest.skip("stdin closed — cannot prompt operator (run with -s)")
+        if response in ("y", "yes"):
+            return True
+        if response in ("n", "no"):
+            return False
+        if response in ("s", "skip", "q", "quit"):
+            pytest.skip("Operator skipped test before evaluation")
+        print("Please respond with 'y' or 'n' (or 's/q' to skip).")
+
 
 def send_command(
     dealer: zmq.Socket[bytes],

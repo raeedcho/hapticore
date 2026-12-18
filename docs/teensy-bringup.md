@@ -10,7 +10,7 @@ This document walks a technician through wiring, flashing, and validating the Te
 - The rig computer (Linux) has the Hapticore repo cloned and `pixi` installed.
 - The rig computer is connected to the Ripple Scout via Ethernet and can open Trellis.
 - A USB-A to Micro-B cable for the Teensy.
-- BNC cables, hookup wire, and a 25-pin D-sub connector or the Ripple Digital BNC Breakout adapter (PN: R01396) are available.
+- BNC cables, hookup wire, and and a 25-pin D-sub connector are available.
 
 **Equipment on hand:** multimeter, wire strippers, soldering iron (for D-sub connector only).
 
@@ -226,7 +226,7 @@ The script runs for 30 seconds with:
 - Steady 1 Hz sync on BNC Input 1
 - Dense 60 Hz camera triggers on BNC Input 2
 - Three blips on BNC Input 3 (reward)
-- 20 event codes on the parallel port display, with correct values
+- 20 event codes on the parallel port display; with the default high-byte cable each reads 256 × its value (the script prints the expected raw value as it sends each code)
 
 **Pass:** All four signal types are visible simultaneously and the sync pulse doesn't glitch when event codes fire.
 
@@ -236,24 +236,27 @@ The script runs for 30 seconds with:
 
 ---
 
-## Step 7 — Automated verification via xipppy (optional)
+## Step 7 — Run the hardware suite
 
-If `xipppy` is installed on the rig computer, the bringup script can read digital inputs directly from the Scout and verify values automatically, without requiring someone to watch Trellis.
+The suite checks the Teensy against the Scout automatically, without anyone watching Trellis.
 
 ```bash
-python tools/teensy_bringup.py --step verify-xipppy
+pixi run test-hardware -k teensy
 ```
 
-This step:
-1. Connects to the Scout via xipppy
-2. Drains any pending digital input events
-3. Sends each command from Steps 2–5
-4. Reads `digin()` events and asserts correct values and timing
-5. Prints a summary with PASS/FAIL for each signal type
+This needs the Scout, xipppy (`pixi run check-xipppy`), Trellis running, and the wiring from Steps 2–5. It takes about 3 minutes. For the full check, add `--soak-minutes 15`. Add `--teensy-port /dev/ttyACM1` if the Teensy is not on the default port, and `--event-code-byte low` if the data wires go to D1–D8. Nothing else may hold the Teensy's serial port.
 
-**Pass:** All assertions pass.
+The suite includes `test_teensy_through_sync_process`, which drives the Teensy the way a session does (through `SyncProcess`) and checks every command, event code, and output.
 
-**Fail:** The script prints which signal failed and what value was received vs. expected. This is much more specific than Trellis-by-eye; use it to pinpoint wiring errors.
+With an oscilloscope connected, the two scope checks (camera pulse width, and sync jitter under load) run with:
+
+```bash
+pixi run test-interactive -k teensy
+```
+
+**Pass:** every test passes; the scope checks ask you to confirm what the scope shows.
+
+**Fail:** the failure message names the signal and what was measured against what was expected. Fix the wiring or firmware it points at, then rerun.
 
 ---
 
@@ -264,7 +267,7 @@ Once all steps pass:
 1. Secure all wiring. Breadboard connections should be replaced with soldered connections for anything that will stay long-term.
 2. Label each cable at both ends (Teensy side and Scout side).
 3. Take a photo of the final wiring and save it somewhere
-4. Run `python tools/teensy_bringup.py --step all` one final time to confirm everything works end-to-end.
+4. Run `pixi run test-hardware -k teensy` one final time to confirm everything works end-to-end.
 
 ---
 

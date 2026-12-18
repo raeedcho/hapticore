@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 import multiprocessing
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -51,6 +51,7 @@ def make_sync_interface(
     *,
     publisher: EventPublisher,
     log_dir: Path | None = None,
+    on_progress: Callable[[str | None], None] | None = None,
 ) -> Iterator[SyncInterface]:
     """Construct a SyncInterface from a resolved SyncConfig.
 
@@ -64,6 +65,8 @@ def make_sync_interface(
         publisher: Shared ``EventPublisher`` used by ``TeensySync``
             to publish commands for ``SyncProcess``.
         log_dir: Directory for ``sync.log``; ``None`` logs to stderr only.
+        on_progress: Optional startup-progress callback, called with ``None``
+            on each pass of the readiness poll (teensy only).
 
     Raises:
         ValueError: If ``cfg.backend`` is not a supported value.
@@ -90,6 +93,8 @@ def make_sync_interface(
 
             deadline = time.monotonic() + _SYNC_READY_TIMEOUT_S
             while not ready_event.is_set():
+                if on_progress is not None:
+                    on_progress(None)
                 if not proc.is_alive():
                     raise RuntimeError(
                         f"SyncProcess died during startup "

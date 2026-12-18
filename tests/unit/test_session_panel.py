@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from unittest.mock import patch
 import os
 from pathlib import Path
 
@@ -335,3 +336,85 @@ class TestTrialManagerClearStop:
         tm.clear_stop_request()
         result = tm.advance()
         assert result is not None
+
+
+class TestStartupFeedback:
+    def test_status_set_before_start_and_is_starting_during(
+        self, qapp: QApplication, minimal_config: ExperimentConfig,
+    ) -> None:
+        panel = SessionPanel()
+        statuses = _capture(panel)
+        seen: dict[str, object] = {}
+        real_start = SessionManager.start
+
+        def spy(self_: SessionManager, **kwargs: object) -> None:
+            seen["statuses"] = list(statuses)
+            seen["is_starting"] = panel.is_starting
+            real_start(self_, **kwargs)  # type: ignore[arg-type]
+
+        try:
+            with patch.object(SessionManager, "start", spy):
+                panel.start_session(minimal_config)
+            assert seen["statuses"] == [("Starting session…", False)]
+            assert seen["is_starting"] is True
+            assert not panel.is_starting
+        finally:
+            panel.stop_session()
+
+    def test_is_starting_cleared_and_notice_reset_on_failure(
+        self, qapp: QApplication, minimal_config: ExperimentConfig,
+    ) -> None:
+        panel = SessionPanel()
+        notices: list[str] = []
+        panel.startup_notice.connect(notices.append)
+        seen: dict[str, bool] = {}
+
+        def boom(self_: SessionManager, **kwargs: object) -> None:
+            seen["is_starting"] = panel.is_starting
+            raise RuntimeError("boom")
+
+        with patch.object(SessionManager, "start", boom):
+            panel.start_session(minimal_config)
+        assert seen["is_starting"] is True
+        assert not panel.is_starting
+        assert notices[-1] == ""
+        assert panel.session is None
+
+    def test_progress_callback_emits_changes_only_and_pumps_events(
+        self, qapp: QApplication, minimal_config: ExperimentConfig,
+    ) -> None:
+        panel = SessionPanel()
+        notices: list[str] = []
+        panel.startup_notice.connect(notices.append)
+
+        def fake_start(self_: SessionManager, *, on_progress: object = None) -> None:
+            cb = on_progress
+            assert callable(cb)
+            for value in (None, "calibrating", "calibrating", "calibrating", None):
+                cb(value)
+            raise RuntimeError("stop here")
+
+        with patch.object(SessionManager, "start", fake_start), patch(
+            "hapticore.control.session_panel.QApplication.processEvents",
+        ) as pump:
+            panel.start_session(minimal_config)
+        assert notices == ["calibrating", "", ""]  # "" on change, then the final reset
+        assert pump.call_count == 5
+        from PyQt6.QtCore import QEventLoop
+        for call in pump.call_args_list:
+            assert call.args == (QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents,)
+
+    def test_close_ignored_while_starting(
+        self, qapp: QApplication, minimal_config: ExperimentConfig,
+    ) -> None:
+        from PyQt6.QtGui import QCloseEvent
+
+        window = ControlCenterWindow()
+        event = QCloseEvent()
+        window.session_panel._is_starting = True  # noqa: SLF001
+        window.closeEvent(event)
+        assert not event.isAccepted()
+        window.session_panel._is_starting = False  # noqa: SLF001
+        event2 = QCloseEvent()
+        window.closeEvent(event2)
+        assert event2.isAccepted()

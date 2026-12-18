@@ -155,11 +155,15 @@ class ControlCenterWindow(QMainWindow):
 
         # Wire status text to the strip
         self.session_panel.status_changed.connect(self.status_strip.set_session_status)
+        self.session_panel.startup_notice.connect(self.status_strip.set_startup_notice)
         self.recording_panel.status_changed.connect(self.status_strip.set_recording_status)
 
     def closeEvent(self, a0: QCloseEvent | None) -> None:  # noqa: N802
         """Close directly with no session; otherwise confirm and stop it first."""
         if a0 is None:
+            return
+        if self.session_panel.is_starting:
+            a0.ignore()  # startup cannot be cancelled; wait for it to finish
             return
         if self.session_panel.session is None:
             a0.accept()

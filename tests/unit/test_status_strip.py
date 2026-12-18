@@ -212,3 +212,30 @@ class TestElision:
         strip.set_session_status("Session ready", False)
         assert strip._session_label.text() == "Session ready"
         assert strip._session_label.toolTip() == ""
+
+
+class TestStartupNotice:
+    def test_notice_shown_in_warning_style_then_restores_status(
+        self, qapp: QApplication,
+    ) -> None:
+        strip = StatusStrip()
+        strip.set_session_status("Starting session…", False)
+        assert strip._session_label.full_text() == "Starting session…"  # noqa: SLF001
+        strip.set_startup_notice("Keep hands clear")
+        label = strip._session_label  # noqa: SLF001
+        assert label.full_text() == "Keep hands clear"
+        assert "#FFA500" in label.styleSheet()
+        strip.set_startup_notice("")
+        assert label.full_text() == "Starting session…"
+        assert "#FFA500" not in label.styleSheet()
+
+    def test_notice_beats_bound_session_status(
+        self, qapp: QApplication, mock_session: MagicMock, mock_controller: MagicMock,
+    ) -> None:
+        strip = StatusStrip()
+        strip.set_session(mock_session, mock_controller)
+        strip.set_session_status("Session ready", False)
+        strip.set_startup_notice("notice")
+        assert strip._session_label.full_text() == "notice"  # noqa: SLF001
+        strip.set_startup_notice("")
+        assert strip._session_label.full_text() == "Session ready"  # noqa: SLF001

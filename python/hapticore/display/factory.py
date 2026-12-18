@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 import multiprocessing.queues
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -48,13 +48,16 @@ def _wait_for_display_ready(
     proc: DisplayProcess,
     client: DisplayInterface,
     event_address: str,
+    *,
+    on_progress: Callable[[str | None], None] | None = None,
 ) -> None:
     """Block until a ``clear`` sent through ``client`` comes back as a flip.
 
     Publishes ``clear()`` every 50 ms until a ``DisplayFlip`` whose changes
     include a ``clear`` arrives on ``event_address``. That proves the
     main-to-display command path works end to end. Heartbeats are ignored
-    because they only prove the display-to-main direction.
+    because they only prove the display-to-main direction. ``on_progress``
+    (if given) is called with ``None`` before each probe.
 
     Raises:
         RuntimeError: If the process exits during the wait, or no flip
@@ -81,6 +84,8 @@ def _wait_for_display_ready(
                     "DisplayProcess did not confirm a display command "
                     f"within {_DISPLAY_READY_TIMEOUT_S}s."
                 )
+            if on_progress is not None:
+                on_progress(None)
             client.clear()
             poll_end = time.monotonic() + _DISPLAY_READY_PROBE_PERIOD_S
             while True:
@@ -109,6 +114,7 @@ def make_display_interface(
     publisher: EventPublisher,
     mouse_queue: multiprocessing.queues.Queue[tuple[float, float]] | None = None,
     log_dir: Path | None = None,
+    on_progress: Callable[[str | None], None] | None = None,
 ) -> Iterator[DisplayInterface]:
     """Construct a DisplayInterface from a resolved DisplayConfig.
 
@@ -130,6 +136,8 @@ def make_display_interface(
         mouse_queue: Optional queue passed through to ``DisplayProcess``
             for mouse-driven haptic mode. Unused by ``MockDisplay``.
         log_dir: Directory for ``display.log``; ``None`` logs to stderr only.
+        on_progress: Optional startup-progress callback, called with ``None``
+            every 50 ms while waiting for the display (psychopy only).
 
     Raises:
         RuntimeError: For ``psychopy``, if the process exits during startup
@@ -154,7 +162,10 @@ def make_display_interface(
             proc.start()
             proc_started = True
             client = DisplayClient(publisher)
-            _wait_for_display_ready(proc, client, zmq_cfg.display_event_address)
+            _wait_for_display_ready(
+                proc, client, zmq_cfg.display_event_address,
+                on_progress=on_progress,
+            )
             yield client
         finally:
             if proc_started:

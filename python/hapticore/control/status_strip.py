@@ -6,6 +6,7 @@ from PyQt6.QtCore import QEvent, QSize, Qt, QTimer
 from PyQt6.QtGui import QFont, QResizeEvent
 from PyQt6.QtWidgets import QApplication, QHBoxLayout, QLabel, QSizePolicy, QWidget
 
+from hapticore.control.session_panel import STARTING_STATUS
 from hapticore.session import SessionManager
 from hapticore.tasks.controller import TaskController
 
@@ -73,6 +74,7 @@ class StatusStrip(QWidget):
         self._trials_running = False
         self._session_text = _NO_SESSION
         self._session_error = False
+        self._startup_notice = ""
         self._recording_text = ""
         self._recording_error = False
 
@@ -127,6 +129,11 @@ class StatusStrip(QWidget):
         self._session_error = is_error
         self._render()
 
+    def set_startup_notice(self, text: str) -> None:
+        """Show a startup notice in the session slot; ``""`` restores the status."""
+        self._startup_notice = text
+        self._render()
+
     def set_recording_status(self, text: str, is_error: bool) -> None:
         """Show the recording panel's latest status text."""
         self._recording_text = text
@@ -179,7 +186,11 @@ class StatusStrip(QWidget):
         bound = self._session is not None
         # With no session bound only "No session" shows, unless the last
         # session status was an error (e.g. a failed start), which must not vanish.
-        if bound:
+        if self._startup_notice:
+            self._session_label.setText(self._startup_notice)
+            self._set_style(self._session_label, _WARNING_STYLE)
+        elif bound or self._session_text == STARTING_STATUS:
+            # Unbound "Starting session…" must show: no session is bound yet.
             self._session_label.setText(self._session_text)
             self._set_style(self._session_label, _ERROR_STYLE if self._session_error else "")
         elif self._session_error:

@@ -9,7 +9,7 @@ import os
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import IO, Any
@@ -26,6 +26,12 @@ from hapticore.haptic.mouse_bridge import MouseBridge
 __all__ = ["HapticClient", "MockHapticInterface", "MouseBridge", "make_haptic_interface"]
 
 logger = logging.getLogger(__name__)
+
+# Startup notice passed to ``on_progress`` while a freshly spawned server
+# auto-calibrates (the delta.3 moves during calibration).
+HAPTIC_CALIBRATION_NOTICE = (
+    "Starting haptic server: keep hands clear while it calibrates"
+)
 
 
 def _haptic_server_alive(
@@ -198,10 +204,18 @@ def _wait_for_server_ready(
     timeout_s: float,
     proc: subprocess.Popen[bytes] | None = None,
     log_path: Path | None = None,
+    on_progress: Callable[[str | None], None] | None = None,
+    progress_notice: str | None = None,
 ) -> None:
-    """Poll the probe until it succeeds, the process exits, or time runs out."""
+    """Poll the probe until it succeeds, the process exits, or time runs out.
+
+    ``on_progress`` (if given) is called with ``progress_notice`` at the top
+    of every pass, at most one probe timeout (0.5 s) apart.
+    """
     deadline = time.monotonic() + timeout_s
     while True:
+        if on_progress is not None:
+            on_progress(progress_notice)
         if proc is not None:
             code = proc.poll()
             if code is not None:
@@ -250,6 +264,7 @@ def make_haptic_interface(
     context: zmq.Context[Any] | None = None,
     mouse_queue: multiprocessing.queues.Queue[tuple[float, float]] | None = None,
     log_dir: Path | None = None,
+    on_progress: Callable[[str | None], None] | None = None,
 ) -> Iterator[HapticInterface]:
     """Construct a HapticInterface from a resolved HapticConfig.
 
@@ -273,6 +288,10 @@ def make_haptic_interface(
         log_dir: Directory for ``haptic_server.log``, which captures the
             server's stdout/stderr when this factory spawns it. ``None``
             leaves the server's output on the inherited terminal.
+        on_progress: Optional startup-progress callback, called at least
+            every 0.5 s while waiting for a spawned server. It receives
+            ``HAPTIC_CALIBRATION_NOTICE`` when the server is spawned with
+            ``auto_calibrate`` (first just before spawning), else ``None``.
 
     Raises:
         ValueError: If ``backend="dhd"`` but the ``dhd`` config block is missing
@@ -308,6 +327,9 @@ def make_haptic_interface(
                     f"server manually (see docs/rig-setup.md) or remove "
                     f"the auto_start: false override from your rig config."
                 )
+            notice = HAPTIC_CALIBRATION_NOTICE if cfg.dhd.auto_calibrate else None
+            if on_progress is not None and notice is not None:
+                on_progress(notice)
             spawned = _spawn_haptic_server(cfg.dhd, zmq_cfg, log_dir=log_dir)
             server_log = log_dir / "haptic_server.log" if log_dir is not None else None
             if server_log is not None and not server_log.is_file():
@@ -318,6 +340,8 @@ def make_haptic_interface(
                     timeout_s=cfg.dhd.startup_timeout_s,
                     proc=spawned,
                     log_path=server_log,
+                    on_progress=on_progress,
+                    progress_notice=notice,
                 )
             except BaseException:
                 _terminate_server(spawned)

@@ -5,8 +5,9 @@ from __future__ import annotations
 import importlib
 import logging
 
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QEventLoop, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
+    QApplication,
     QHBoxLayout,
     QPushButton,
     QVBoxLayout,
@@ -20,6 +21,8 @@ from hapticore.tasks.controller import TaskController
 
 logger = logging.getLogger(__name__)
 
+STARTING_STATUS = "Starting session…"
+
 
 class SessionPanel(QWidget):
     """Widget for managing session and trial lifecycle."""
@@ -29,6 +32,7 @@ class SessionPanel(QWidget):
     trials_started = pyqtSignal()
     trials_stopped = pyqtSignal()
     status_changed = pyqtSignal(str, bool)  # text, is_error
+    startup_notice = pyqtSignal(str)  # "" when there is no notice
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -37,6 +41,8 @@ class SessionPanel(QWidget):
         self._controller: TaskController | None = None
         self._task: BaseTask | None = None
         self._tick_timer: QTimer | None = None
+        self._is_starting = False
+        self._last_notice = ""
 
         layout = QVBoxLayout(self)
 
@@ -97,11 +103,29 @@ class SessionPanel(QWidget):
             self._set_status(f"Error: {exc}", is_error=True)
             return
 
+        self._is_starting = True
+        self._last_notice = ""
+        try:
+            self._start_session(config, task)
+        finally:
+            self.startup_notice.emit("")
+            self._is_starting = False
+
+    def _on_startup_progress(self, notice: str | None) -> None:
+        """Emit changed notices, then repaint without handling user input."""
+        text = notice or ""
+        if text != self._last_notice:
+            self._last_notice = text
+            self.startup_notice.emit(text)
+        QApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
+
+    def _start_session(self, config: ExperimentConfig, task: BaseTask) -> None:
         session: SessionManager | None = None
         controller: TaskController | None = None
         try:
+            self._set_status(STARTING_STATUS)
             session = SessionManager(config)
-            session.start()
+            session.start(on_progress=self._on_startup_progress)
 
             controller = TaskController(
                 task=task,
@@ -144,6 +168,11 @@ class SessionPanel(QWidget):
         self._stop_session_btn.setEnabled(True)
         self._set_status("Session ready")
         self.session_started.emit()
+
+    @property
+    def is_starting(self) -> bool:
+        """True from just before ``session.start()`` until ``start_session`` returns."""
+        return self._is_starting
 
     @property
     def session(self) -> SessionManager | None:

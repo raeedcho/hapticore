@@ -185,7 +185,7 @@ In the monitor, type each of these codes one at a time, waiting for Trellis to s
 | `E128` | `10000000` | Only bit 7 |
 | `E0` | `00000000` | All bits low (verify the event count, not the value — Trellis may display 0 less prominently since it matches the idle bus state) |
 
-**What to look for in Trellis:** Each code appears as a separate timestamped event. The parallel value is the raw 16-bit word, so with the default high-byte cable it reads 256 × the code:
+**What to look for in Trellis:** Each code appears as a separate timestamped event. You won't be able to see the code itself in Trellis, but the automated hardware test suite (Step 6) validates event code values. If you can see the code, the parallel value is the raw 16-bit word, so with the default high-byte cable it reads 256 × the code:
 
 | Code | Raw value |
 |---|---|
@@ -196,7 +196,7 @@ In the monitor, type each of these codes one at a time, waiting for Trellis to s
 | E128 | 32768 |
 | E0 | 0 |
 
-**Pass:** All six codes show the correct value in Trellis (check the event count is 6).
+**Pass:** All six codes show up in Trellis (check the event count is 6).
 
 **Fail — all codes show 0:** Strobe wire is disconnected or on the wrong D-sub pin.
 

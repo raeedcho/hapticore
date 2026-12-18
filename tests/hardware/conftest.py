@@ -158,9 +158,6 @@ def cmd_dealer(
 # Teensy bench fixtures (the Ripple Scout measures the Teensy's outputs)
 # ---------------------------------------------------------------------------
 
-# docs/teensy-bringup.md (Step 1): the Teensy resets when its serial port is opened.
-_TEENSY_BOOT_S = 2.0
-
 # Bench check: the sync output toggles every 0.5 s. The tolerance covers the Scout's 0.1 ms
 # sampling and timer jitter, and still catches wrong timestamp units.
 _BENCH_SYNC_RUN_S = 2.5
@@ -188,7 +185,6 @@ def teensy(request: pytest.FixtureRequest) -> Generator[TeensySerialClient, None
     )
     client.open()
     try:
-        time.sleep(_TEENSY_BOOT_S)
         _stop_teensy_outputs(client)
         yield client
         _stop_teensy_outputs(client)

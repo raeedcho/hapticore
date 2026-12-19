@@ -49,9 +49,6 @@ recording:
 sync:
   backend: "teensy"  # one of: mock | teensy
   sync_pulse_rate_hz: 1.0
-  code_map:
-    state_codes: {}
-    event_codes: {}
   teensy:
     port: "/dev/ttyACM0"
     baud: 115200

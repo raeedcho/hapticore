@@ -11,7 +11,6 @@ from pydantic import ValidationError
 from hapticore.core.config import (
     DhdConfig,
     DisplayConfig,
-    EventCodeMap,
     ExperimentConfig,
     HapticConfig,
     RecordingConfig,
@@ -362,29 +361,6 @@ class TestLoadSessionConfig:
             )
 
 
-class TestEventCodeMap:
-    def test_defaults_to_empty_maps(self) -> None:
-        m = EventCodeMap()
-        assert m.state_codes == {}
-        assert m.event_codes == {}
-
-    def test_populated_maps_load_from_dict(self) -> None:
-        m = EventCodeMap.model_validate({
-            "state_codes": {"reach": 10, "hold": 20},
-            "event_codes": {"reward": 100},
-        })
-        assert m.state_codes == {"reach": 10, "hold": 20}
-        assert m.event_codes == {"reward": 100}
-
-    def test_rejects_non_int_state_code_value(self) -> None:
-        with pytest.raises(ValidationError):
-            EventCodeMap(state_codes={"reach": "ten"})  # type: ignore[dict-item]
-
-    def test_rejects_non_int_event_code_value(self) -> None:
-        with pytest.raises(ValidationError):
-            EventCodeMap(event_codes={"reward": "one hundred"})  # type: ignore[dict-item]
-
-
 class TestSyncConfigBackends:
     def test_default_backend_is_mock(self) -> None:
         cfg = SyncConfig()
@@ -407,17 +383,6 @@ class TestSyncConfigBackends:
     def test_invalid_backend_string_rejected(self) -> None:
         with pytest.raises(ValidationError):
             SyncConfig(backend="bluetooth")  # type: ignore[arg-type]
-
-    def test_code_map_round_trips_through_model(self) -> None:
-        cfg = SyncConfig(
-            code_map=EventCodeMap(
-                state_codes={"reach": 10}, event_codes={"reward": 100},
-            ),
-        )
-        dumped = cfg.model_dump()
-        restored = SyncConfig.model_validate(dumped)
-        assert restored.code_map.state_codes == {"reach": 10}
-        assert restored.code_map.event_codes == {"reward": 100}
 
     def test_teensy_auto_populates_teensy_block(self) -> None:
         cfg = SyncConfig(backend="teensy")

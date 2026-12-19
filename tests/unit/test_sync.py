@@ -9,7 +9,13 @@ import msgpack
 import pytest
 
 from hapticore.core.interfaces import SyncInterface
-from hapticore.core.messages import TOPIC_EVENT, TOPIC_SESSION, TOPIC_SYNC
+from hapticore.core.messages import (
+    TOPIC_EVENT,
+    TOPIC_SESSION,
+    TOPIC_SYNC,
+    StateTransition,
+    serialize,
+)
 from hapticore.core.messaging import EventBus, make_ipc_address
 from hapticore.sync import protocol
 from hapticore.sync.teensy_serial import TeensySerialClient
@@ -512,52 +518,6 @@ class TestSyncProcessHandlers:
         proc._handle_sync_command(client, _FakePublisher(), proto, msg)
         assert client._serial.writes == [b"C60\n"]  # type: ignore[union-attr]
 
-    def test_handle_event_auto_emits_code(self) -> None:
-        from hapticore.core.config import EventCodeMap, SyncConfig, ZMQConfig
-        from hapticore.sync.sync_process import SyncProcess
-
-        code_map = EventCodeMap(state_codes={"reach": 10, "hold": 20})
-        sync_cfg = SyncConfig(backend="teensy", code_map=code_map)
-        zmq_cfg = ZMQConfig()
-        proc = SyncProcess(sync_cfg, zmq_cfg)
-        client, proto = self._make_client_and_protocol()
-
-        msg = {
-            "__msg_type__": "StateTransition",
-            "new_state": "reach",
-            "previous_state": "iti",
-        }
-        proc._handle_event(client, _FakePublisher(), proto, msg)
-        assert client._serial.writes == [b"E10\n"]  # type: ignore[union-attr]
-
-    def test_handle_event_no_code_for_unmapped_state(self) -> None:
-        from hapticore.core.config import EventCodeMap, SyncConfig, ZMQConfig
-        from hapticore.sync.sync_process import SyncProcess
-
-        code_map = EventCodeMap(state_codes={"reach": 10})
-        sync_cfg = SyncConfig(backend="teensy", code_map=code_map)
-        zmq_cfg = ZMQConfig()
-        proc = SyncProcess(sync_cfg, zmq_cfg)
-        client, proto = self._make_client_and_protocol()
-
-        msg = {
-            "__msg_type__": "StateTransition",
-            "new_state": "iti",  # not in code_map
-        }
-        proc._handle_event(client, _FakePublisher(), proto, msg)
-        assert client._serial.writes == []  # type: ignore[union-attr]
-
-    def test_handle_event_ignores_non_state_transition(self) -> None:
-        from hapticore.sync.sync_process import SyncProcess
-
-        proc = self._make_process()
-        assert isinstance(proc, SyncProcess)
-        client, proto = self._make_client_and_protocol()
-
-        msg = {"__msg_type__": "TrialEvent", "new_state": "reach"}
-        proc._handle_event(client, _FakePublisher(), proto, msg)
-        assert client._serial.writes == []  # type: ignore[union-attr]
-
     def test_handle_session_control_start_sync(self) -> None:
         from hapticore.sync.sync_process import SyncProcess
 
@@ -668,15 +628,12 @@ class TestSyncProcessCommandRecords:
     """Every serial write produces exactly one TeensyCommand."""
 
     def _make(self) -> tuple[Any, Any, Any, _FakePublisher]:
-        from hapticore.core.config import EventCodeMap, SyncConfig, ZMQConfig
+        from hapticore.core.config import SyncConfig, ZMQConfig
         from hapticore.sync import protocol as proto
         from hapticore.sync.sync_process import SyncProcess
         from hapticore.sync.teensy_serial import TeensySerialClient
 
-        sync_cfg = SyncConfig(
-            backend="teensy",
-            code_map=EventCodeMap(state_codes={"reach": 10}),
-        )
+        sync_cfg = SyncConfig(backend="teensy")
         proc = SyncProcess(sync_cfg, ZMQConfig())
         client = TeensySerialClient(
             port="/dev/ttyACM0", baud=115200,
@@ -697,8 +654,8 @@ class TestSyncProcessCommandRecords:
         proc._handle_sync_command(
             client, pub, proto, {"action": "set_camera_trigger_rate", "rate_hz": 60.0},
         )
-        proc._handle_event(
-            client, pub, proto, {"__msg_type__": "StateTransition", "new_state": "reach"},
+        proc._handle_sync_command(
+            client, pub, proto, {"action": "send_event_code", "code": 10},
         )
         for action in ("start_sync", "stop_sync", "start_camera_trigger",
                        "stop_camera_trigger"):
@@ -768,7 +725,7 @@ class TestSyncProcessOverPty:
         import zmq
 
         from hapticore.core.config import SyncConfig, TeensyConfig, ZMQConfig
-        from hapticore.core.messages import SessionControl, serialize
+        from hapticore.core.messages import SessionControl
         from hapticore.core.messaging import EventPublisher
         from hapticore.sync.sync_process import SyncProcess
 
@@ -840,6 +797,24 @@ class TestSyncProcessOverPty:
             wait_until(lambda: "E20" in commands(), "E20 record")
             pump(200)  # let any duplicate arrive
             assert commands().count("E20") == 1
+
+            # A StateTransition on the bus must not reach the serial port.
+            # E21 is a barrier: the subscription delivers in order, so once
+            # its record arrives the transition has been handled (or ignored).
+            n_cmds = len(records)
+            bus.publish(
+                TOPIC_EVENT,
+                serialize(StateTransition(
+                    timestamp=0.0, previous_state="iti", new_state="reach",
+                    trigger="go", trial_number=1, event_code=10,
+                )),
+            )
+            bus.publish(
+                TOPIC_SYNC,
+                msgpack.packb({"action": "send_event_code", "code": 21}),
+            )
+            wait_until(lambda: "E21" in commands(), "E21 record")
+            assert commands()[n_cmds:] == ["E21"]
             assert len(records) > n_before
             seqs = [r["sequence"] for r in records]
             assert seqs == list(range(len(seqs)))

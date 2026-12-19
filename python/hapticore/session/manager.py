@@ -1050,11 +1050,7 @@ class SessionManager:
         assert self._config.dashboard is not None
         assert self._zmq_config is not None
 
-        import importlib  # noqa: PLC0415
-
-        module_path, class_name = self._config.task.task_class.rsplit(".", 1)
-        module = importlib.import_module(module_path)
-        task_cls = getattr(module, class_name)
+        task_cls = self._task_class()
 
         ready_event = _spawn_ctx.Event()
         proc = StatusDashboardProcess(
@@ -1127,6 +1123,21 @@ class SessionManager:
         # guard this themselves.
         self.publisher.publish(TOPIC_SESSION, serialize(msg))
 
+    def _task_class(self) -> Any:
+        """Import and return the configured task class."""
+        import importlib  # noqa: PLC0415
+
+        module_path, class_name = self._config.task.task_class.rsplit(".", 1)
+        return getattr(importlib.import_module(module_path), class_name)
+
+    def _build_event_codes(self) -> list[dict[str, Any]]:
+        """List what each state code means, sorted by code, for receipts."""
+        codes: dict[str, int] = self._task_class().STATE_CODES
+        return [
+            {"code": code, "kind": "state", "name": name}
+            for name, code in sorted(codes.items(), key=lambda item: item[1])
+        ]
+
     def _build_hardware_info(self) -> dict[str, Any]:
         """Build hardware and recording systems dict for receipts.
 
@@ -1195,6 +1206,7 @@ class SessionManager:
                 "data_logger_exit_code": data_logger_exit_code,
             },
             "hardware": self._build_hardware_info(),
+            "event_codes": self._build_event_codes(),
         })
 
         receipt_path = seg.directory / "segment_receipt.json"
@@ -1242,6 +1254,7 @@ class SessionManager:
             },
             "trial_summary": self._trial_manager.get_summary(),
             "hardware": self._build_hardware_info(),
+            "event_codes": self._build_event_codes(),
         }
 
         receipt_path = self._session_dir / "session_receipt.json"

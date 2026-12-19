@@ -51,6 +51,12 @@ class TemplateTask(BaseTask):
     # List all states in your state machine.
     STATES = ["iti", "active", "success", "timeout"]
 
+    # ---- Declare state codes ----
+    # One event code per state, INITIAL_STATE included: 1 to 239, unique. The
+    # controller sends a state's code on every entry; never call
+    # self.sync.send_event_code() from a task (ADR-022).
+    STATE_CODES = {"iti": 1, "active": 10, "success": 50, "timeout": 61}
+
     # ---- Declare transitions ----
     # Each transition has a trigger name, source state(s), and destination state.
     # Trigger names become methods on the task: self.trigger("trigger_name")
@@ -93,9 +99,6 @@ class TemplateTask(BaseTask):
 
         # Example: start a timeout timer
         self.timer.set("time_expired", self.params["timeout"])
-
-        # Example: send event code for recording alignment
-        # self.sync.send_event_code(10)
 
     def on_enter_success(self, event: Any = None) -> None:
         """Called when entering the 'success' state."""

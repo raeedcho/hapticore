@@ -332,30 +332,6 @@ class TaskConfig(BaseModel):
         return params
 
 
-class EventCodeMap(BaseModel):
-    """Mapping from state/event names to 8-bit digital event codes.
-
-    Event codes are emitted by the Teensy sync hub on an 8-bit parallel
-    bus + strobe line wired to both recording systems (see ADR-014). The
-    ``SyncProcess`` (Phase 5A.4) consumes this map to translate semantic
-    events into ``E<code>`` commands to the Teensy firmware:
-
-    - ``state_codes`` — emitted automatically by ``SyncProcess`` when a
-      ``StateTransition`` message is published whose ``new_state`` is
-      listed here. Default empty so existing tasks that call
-      ``send_event_code(int)`` explicitly are not double-fired.
-    - ``event_codes`` — looked up when an explicit named event is
-      published over the bus. Forward-facing; existing tasks pass raw
-      ints via ``SyncInterface.send_event_code`` and are unaffected.
-
-    Codes are 8 bits (0–255). Code ``0`` should generally be avoided
-    (bus-idle state); the value space is otherwise open.
-    """
-
-    state_codes: dict[str, int] = Field(default_factory=dict)
-    event_codes: dict[str, int] = Field(default_factory=dict)
-
-
 class TeensyConfig(BaseModel):
     """Teensy 4.1 sync hub settings.
 
@@ -369,7 +345,7 @@ class TeensyConfig(BaseModel):
 
 
 class SyncConfig(BaseModel):
-    """Sync backend + event code map.
+    """Sync backend settings.
 
     Backend-specific knobs are nested under ``teensy``. When the
     ``teensy`` backend is selected, the nested block is auto-populated
@@ -380,7 +356,6 @@ class SyncConfig(BaseModel):
 
     backend: Literal["mock", "teensy"] = "mock"
     sync_pulse_rate_hz: float = Field(default=1.0, gt=0, le=10.0)
-    code_map: EventCodeMap = Field(default_factory=EventCodeMap)
     teensy: TeensyConfig | None = None
 
     @model_validator(mode="after")

@@ -91,6 +91,7 @@ class TestLogTrialConditionInclusion:
         class MinimalTask(BaseTask):
             PARAMS = {"hold_time": ParamSpec(type=float, default=0.5)}
             STATES = ["iti", "active", "done"]
+            STATE_CODES = {"iti": 1, "active": 2, "done": 3}
             TRANSITIONS = [
                 {"trigger": "start", "source": "iti", "dest": "active"},
                 {"trigger": "finish", "source": "active", "dest": "done"},

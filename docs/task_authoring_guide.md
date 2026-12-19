@@ -67,6 +67,16 @@ class SimpleCenterOutTask(BaseTask):
         "timeout",
     ]
 
+    STATE_CODES = {
+        "iti": 1,
+        "move_to_center": 10,
+        "hold_center": 11,
+        "reach": 20,
+        "hold_target": 30,
+        "success": 50,
+        "timeout": 61,
+    }
+
     TRANSITIONS = [
         {"trigger": "trial_begin",    "source": "iti",            "dest": "move_to_center"},
         {"trigger": "at_center",      "source": "move_to_center", "dest": "hold_center"},
@@ -80,6 +90,10 @@ class SimpleCenterOutTask(BaseTask):
 
     INITIAL_STATE = "iti"
 ```
+
+### State codes
+
+`STATE_CODES` gives every state, `INITIAL_STATE` included, one event code. The controller sends a state's code on every entry and records it in `StateTransition.event_code`; tasks never call `sync.send_event_code()` (ADR-022). `TaskController.setup()` raises `ValueError` unless the keys are exactly the states in `STATES`, every code is an `int` (not a `bool`) from 1 to 239, and no two states share a code.
 
 ### How states and transitions work
 
@@ -103,8 +117,6 @@ For each state, you can implement `on_enter_<state>()` and `on_exit_<state>()` m
             "radius": self.params["target_radius"],
             "color": [1.0, 1.0, 0.0],  # yellow
         })
-        # Send event code for recording alignment
-        self.sync.send_event_code(10)
 
     def on_enter_hold_center(self):
         """Monkey is at center — start hold timer."""
@@ -121,7 +133,6 @@ For each state, you can implement `on_enter_<state>()` and `on_exit_<state>()` m
             "color": [0.0, 1.0, 0.0],  # green
         })
         self.timer.set("time_expired", self.params["reach_timeout"])
-        self.sync.send_event_code(20)
 
     def on_enter_success(self):
         """Monkey reached and held the target — reward."""

@@ -8,6 +8,7 @@ import pytest
 
 from hapticore.tasks.center_out import CenterOutTask
 from hapticore.tasks.cup_task import CupTask
+from hapticore.tasks.template_task import TemplateTask
 
 _COMMON = {"iti_duration", "reward_ms", "reach_timeout"}
 
@@ -57,3 +58,12 @@ def test_center_out_channel_bounds_match_server_checks() -> None:
     assert (params["channel_damping"].min, params["channel_damping"].max) == (0.0, 100.0)
     for name in ("channel_stiffness", "channel_damping"):
         assert not params[name].editable
+
+
+@pytest.mark.parametrize("task_cls", [CenterOutTask, CupTask, TemplateTask])
+def test_shipped_state_codes_pass_controller_validation(task_cls: type) -> None:
+    from hapticore.tasks.controller import TaskController
+
+    controller = TaskController.__new__(TaskController)
+    controller.task = task_cls()
+    controller._validate_state_codes()

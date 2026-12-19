@@ -134,6 +134,7 @@ class TaskController:
         """
         # Build validated params: merge defaults with any overrides
         validated_params = self._validate_params()
+        self._validate_state_codes()
 
         # Create the transitions Machine on the task instance
         self._machine = Machine(
@@ -159,6 +160,40 @@ class TaskController:
             trial_manager=self.trial_manager,
             timer_manager=self.timer,
         )
+
+    def _validate_state_codes(self) -> None:
+        """Check that ``STATE_CODES`` gives every state one unique code, 1 to 239."""
+        codes = self.task.STATE_CODES
+        states = set(self.task.STATES)
+        missing = sorted(states - set(codes))
+        if missing:
+            raise ValueError(
+                f"STATE_CODES is missing a code for state(s): {', '.join(missing)}"
+            )
+        unknown = sorted(set(codes) - states)
+        if unknown:
+            raise ValueError(
+                f"STATE_CODES has a code for unknown state(s): {', '.join(unknown)}"
+            )
+        seen: dict[int, str] = {}
+        for state in self.task.STATES:
+            code = codes[state]
+            if isinstance(code, bool) or not isinstance(code, int):
+                raise ValueError(
+                    f"STATE_CODES[{state!r}] must be an int, not "
+                    f"{type(code).__name__}: {code!r}"
+                )
+            if not 1 <= code <= 239:
+                raise ValueError(
+                    f"STATE_CODES[{state!r}] = {code} is out of range; "
+                    f"codes must be from 1 to 239"
+                )
+            if code in seen:
+                raise ValueError(
+                    f"STATE_CODES: states {seen[code]!r} and {state!r} "
+                    f"share code {code}"
+                )
+            seen[code] = state
 
     def _validate_params(self) -> dict[str, Any]:
         """Validate and merge task parameters against ParamSpec definitions.
@@ -510,17 +545,20 @@ class TaskController:
     def _on_state_change(self, event: Any) -> None:
         """Callback invoked by the transitions library after every state change.
 
-        Creates and publishes a StateTransition event. Trial advancement is
+        Sends the destination state's code through ``sync`` on every entry
+        (ADR-022), then publishes a StateTransition carrying the same code. Trial advancement is
         deferred to the main loop via the ``_trial_ended`` flag to avoid
         reentrant callbacks.
         """
+        code = self.task.STATE_CODES[event.transition.dest]
+        self.sync.send_event_code(code)
         transition = StateTransition(
             timestamp=time.monotonic(),
             previous_state=event.transition.source,
             new_state=event.transition.dest,
             trigger=event.event.name,
             trial_number=self.task.trial_number,
-            event_code=0,
+            event_code=code,
         )
         self.event_publisher.publish(TOPIC_EVENT, serialize(transition))
         logger.debug(

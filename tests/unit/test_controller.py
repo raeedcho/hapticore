@@ -35,6 +35,7 @@ class SimpleTestTask(BaseTask):
         "timeout": ParamSpec(type=float, default=2.0, unit="s"),
     }
     STATES = ["iti", "active", "success", "timeout"]
+    STATE_CODES = {"iti": 1, "active": 2, "success": 3, "timeout": 4}
     TRANSITIONS = [
         {"trigger": "trial_begin", "source": "iti", "dest": "active"},
         {"trigger": "completed", "source": "active", "dest": "success"},
@@ -163,6 +164,94 @@ class TestControllerSetup:
             controller.teardown()
             sub.close()
             pub2.close()
+            ctx.term()
+
+
+class _ReenteringTask(SimpleTestTask):
+    """Adds a transition that re-enters ``active`` from itself."""
+
+    TRANSITIONS = [
+        *SimpleTestTask.TRANSITIONS,
+        {"trigger": "retry", "source": "active", "dest": "active"},
+    ]
+
+
+class TestControllerStateCodes:
+    @pytest.mark.parametrize(
+        ("codes", "message"),
+        [
+            ({"iti": 1, "active": 2, "success": 3}, "missing a code.*timeout"),
+            (
+                {"iti": 1, "active": 2, "success": 3, "timeout": 4, "ghost": 5},
+                "unknown state.*ghost",
+            ),
+            ({"iti": 1, "active": True, "success": 3, "timeout": 4}, "must be an int"),
+            ({"iti": 0, "active": 2, "success": 3, "timeout": 4}, "out of range"),
+            ({"iti": 1, "active": 2, "success": 240, "timeout": 4}, "out of range"),
+            (
+                {"iti": 1, "active": 2, "success": 2, "timeout": 4},
+                "share code 2",
+            ),
+        ],
+    )
+    def test_setup_rejects_invalid_codes(
+        self, codes: dict[str, int], message: str,
+    ) -> None:
+        class BadTask(SimpleTestTask):
+            STATE_CODES = codes
+
+        controller, _, _, pub, _, ctx = _make_controller(BadTask())
+        try:
+            with pytest.raises(ValueError, match=message):
+                controller.setup()
+            assert controller._machine is None
+        finally:
+            pub.close()
+            ctx.term()
+
+    def test_task_without_codes_fails_setup(self) -> None:
+        class NoCodes(SimpleTestTask):
+            STATE_CODES = BaseTask.STATE_CODES
+
+        controller, _, _, pub, _, ctx = _make_controller(NoCodes())
+        try:
+            with pytest.raises(ValueError, match="missing a code"):
+                controller.setup()
+        finally:
+            pub.close()
+            ctx.term()
+
+    def test_every_entry_sends_one_code_and_publishes_it(self) -> None:
+        class _CapturePublisher:
+            def __init__(self) -> None:
+                self.transitions: list[StateTransition] = []
+
+            def publish(self, topic: bytes, payload: bytes) -> None:
+                if topic == TOPIC_EVENT:
+                    self.transitions.append(deserialize(payload, StateTransition))
+
+        task = _ReenteringTask()
+        controller, _, sync, pub, _, ctx = _make_controller(task)
+        capture = _CapturePublisher()
+        controller.event_publisher = capture  # type: ignore[assignment]
+        try:
+            controller.setup()
+            assert sync._event_codes == []  # nothing is sent at setup
+            assert capture.transitions == []
+
+            for trig in ("trial_begin", "retry", "completed", "trial_end"):
+                task.trigger(trig)
+
+            codes = SimpleTestTask.STATE_CODES
+            expected = [codes["active"], codes["active"], codes["success"], codes["iti"]]
+            assert sync._event_codes == expected
+            assert [t.event_code for t in capture.transitions] == expected
+            assert [t.new_state for t in capture.transitions] == [
+                "active", "active", "success", "iti",
+            ]
+        finally:
+            controller.teardown()
+            pub.close()
             ctx.term()
 
 

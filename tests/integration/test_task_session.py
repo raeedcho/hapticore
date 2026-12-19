@@ -33,6 +33,7 @@ class AutoCompleteTask(BaseTask):
         "delay": ParamSpec(type=float, default=0.001, unit="s"),
     }
     STATES = ["iti", "active", "success"]
+    STATE_CODES = {"iti": 1, "active": 2, "success": 3}
     TRANSITIONS = [
         {"trigger": "trial_begin", "source": "iti", "dest": "active"},
         {"trigger": "completed", "source": "active", "dest": "success"},
@@ -75,6 +76,7 @@ class MixedOutcomeTask(BaseTask):
         "delay": ParamSpec(type=float, default=0.001, unit="s"),
     }
     STATES = ["iti", "active", "success", "timeout"]
+    STATE_CODES = {"iti": 1, "active": 2, "success": 3, "timeout": 4}
     TRANSITIONS = [
         {"trigger": "trial_begin", "source": "iti", "dest": "active"},
         {"trigger": "completed", "source": "active", "dest": "success"},

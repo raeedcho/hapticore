@@ -560,6 +560,13 @@ Handle-contact sensing goes through the Teensy (ADR-019), not through an FTDI FT
 3. Install into the Hapticore environment: `pixi run uv pip install /path/to/xipppy-*.whl`
 4. Verify: `pixi run check-xipppy`
 
+### Trellis settings
+
+Hapticore can't check these Trellis settings, so set them by hand:
+
+- **File Save must keep Digital Events enabled**, and Stim too when stimulating. Trellis remembers these settings between sessions, and xipppy lists signal saving as an upcoming feature, so Hapticore can't verify them.
+- **Turn on Save Instrument Configuration**, so each recording carries its Trellis settings.
+
 ## Camera PC
  
 A dedicated computer runs camera acquisition, separate from the haptic control rig. See ADR-012 for rationale.

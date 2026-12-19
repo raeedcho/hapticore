@@ -30,7 +30,6 @@ recording:
 
 sync:
   backend: "mock"
-  sync_pulse_rate_hz: 1.0
 
 task:  # required
   task_class: "hapticore.tasks.center_out.CenterOutTask"  # required

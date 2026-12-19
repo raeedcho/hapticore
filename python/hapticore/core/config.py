@@ -13,7 +13,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal, Self
 
-from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from pydantic_settings import (
     BaseSettings,
     CliSettingsSource,
@@ -24,7 +24,13 @@ from pydantic_settings import (
 from hapticore.core.distributions import format_distribution_error, parse_distribution
 
 
-class ZMQConfig(BaseModel):
+class HapticoreBaseModel(BaseModel):
+    """Base for every nested config model: unknown keys fail at load time."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class ZMQConfig(HapticoreBaseModel):
     """ZeroMQ socket addresses."""
 
     event_pub_address: str = "ipc:///tmp/hapticore_events"
@@ -35,7 +41,7 @@ class ZMQConfig(BaseModel):
     transport: str = "ipc"
 
 
-class SubjectConfig(BaseModel):
+class SubjectConfig(HapticoreBaseModel):
     """Subject/animal information."""
 
     subject_id: str = Field(..., min_length=1, description="Subject identifier")
@@ -43,7 +49,7 @@ class SubjectConfig(BaseModel):
     implant_info: dict[str, Any] = Field(default_factory=dict)
 
 
-class DhdConfig(BaseModel):
+class DhdConfig(HapticoreBaseModel):
     """Delta.3 haptic client settings.
 
     Used when ``HapticConfig.backend == 'dhd'``. The client connects to a
@@ -143,7 +149,7 @@ class DhdConfig(BaseModel):
         return self
 
 
-class HapticConfig(BaseModel):
+class HapticConfig(HapticoreBaseModel):
     """Haptic interface configuration."""
 
     backend: Literal["dhd", "mock"] = "mock"
@@ -157,7 +163,7 @@ class HapticConfig(BaseModel):
         return self
 
 
-class DisplayConfig(BaseModel):
+class DisplayConfig(HapticoreBaseModel):
     """Visual display configuration."""
 
     backend: Literal["psychopy", "mock"] = "mock"
@@ -219,9 +225,11 @@ class DisplayConfig(BaseModel):
 
 
 EventCodeByte = Literal["low", "high"]
+ScoutInputRole = Literal["sync", "camera_strobe", "reward", "photodiode"]
+ScoutInput = Literal[1, 2, 3, 4]
 
 
-class RippleRecordingConfig(BaseModel):
+class RippleRecordingConfig(HapticoreBaseModel):
     """Ripple Grapevine recording-control settings.
 
     Controls the xipppy connection used to start and stop Trellis
@@ -263,9 +271,30 @@ class RippleRecordingConfig(BaseModel):
                     "'high' (input D(k+9)). Must match the rig's D-sub cable. "
                     "See docs/adr/020-ripple-event-code-byte.md.",
     )
+    sma_inputs: dict[ScoutInputRole, ScoutInput] = Field(
+        default_factory=dict,
+        description="Which Scout SMA input (1-4) carries each signal, e.g. "
+                    "{sync: 1}. Declare only inputs that are wired. No two "
+                    "roles may share an input. Receipts carry the map via "
+                    "config_snapshot so a recording can be decoded from its "
+                    "receipt alone.",
+    )
+
+    @model_validator(mode="after")
+    def _check_sma_inputs_unique(self) -> Self:
+        by_input: dict[int, list[str]] = {}
+        for role, input_number in self.sma_inputs.items():
+            by_input.setdefault(input_number, []).append(role)
+        for number, roles in by_input.items():
+            if len(roles) > 1:
+                raise ValueError(
+                    f"sma_inputs: roles {sorted(roles)} share Scout input "
+                    f"{number}; each input can carry only one signal."
+                )
+        return self
 
 
-class RecordingConfig(BaseModel):
+class RecordingConfig(HapticoreBaseModel):
     """Neural recording configuration.
 
     Presence of a nested block indicates the corresponding system is in use
@@ -283,7 +312,7 @@ class RecordingConfig(BaseModel):
     ripple: RippleRecordingConfig | None = None
 
 
-class TaskConfig(BaseModel):
+class TaskConfig(HapticoreBaseModel):
     """Behavioral task configuration."""
 
     task_class: str = Field(
@@ -332,7 +361,7 @@ class TaskConfig(BaseModel):
         return params
 
 
-class TeensyConfig(BaseModel):
+class TeensyConfig(HapticoreBaseModel):
     """Teensy 4.1 sync hub settings.
 
     Used when ``SyncConfig.backend == 'teensy'``. The Teensy 4.1 is
@@ -344,7 +373,7 @@ class TeensyConfig(BaseModel):
     baud: int = Field(default=115200, gt=0)
 
 
-class SyncConfig(BaseModel):
+class SyncConfig(HapticoreBaseModel):
     """Sync backend settings.
 
     Backend-specific knobs are nested under ``teensy``. When the
@@ -355,7 +384,12 @@ class SyncConfig(BaseModel):
     """
 
     backend: Literal["mock", "teensy"] = "mock"
-    sync_pulse_rate_hz: float = Field(default=1.0, gt=0, le=10.0)
+    camera_trigger_rate_hz: int = Field(
+        default=60, ge=1, le=500,
+        description="Camera frame-trigger rate in Hz. SyncProcess sends "
+                    "C<rate> before T1 on start_camera_trigger. The range "
+                    "matches what the firmware accepts.",
+    )
     teensy: TeensyConfig | None = None
 
     @model_validator(mode="after")
@@ -365,7 +399,7 @@ class SyncConfig(BaseModel):
         return self
 
 
-class DashboardConfig(BaseModel):
+class DashboardConfig(HapticoreBaseModel):
     """Configuration for the control-room monitoring dashboard.
 
     Presence of this block in the rig config enables the workspace mirror.
@@ -422,7 +456,7 @@ class DashboardConfig(BaseModel):
     )
 
 
-class AudioConfig(BaseModel):
+class AudioConfig(HapticoreBaseModel):
     """Audio cue playback configuration.
 
     ``backend`` and ``device`` are rig-level settings; ``cues`` maps
@@ -458,6 +492,7 @@ class ExperimentConfig(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="HAPTICORE_",
         env_nested_delimiter="__",
+        extra="forbid",
         nested_model_default_partial_update=True,
         cli_parse_args=False,
     )

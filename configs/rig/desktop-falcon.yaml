@@ -43,7 +43,6 @@ recording:
 
 sync:
   backend: "mock"
-  sync_pulse_rate_hz: 1.0
 
 audio:
   backend: sounddevice

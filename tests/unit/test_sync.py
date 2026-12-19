@@ -549,7 +549,20 @@ class TestSyncProcessHandlers:
 
         msg = {"__msg_type__": "SessionControl", "action": "start_camera_trigger"}
         proc._handle_session_control(client, _FakePublisher(), proto, msg)
-        assert client._serial.writes == [b"T1\n"]  # type: ignore[union-attr]
+        assert client._serial.writes == [b"C60\n", b"T1\n"]  # type: ignore[union-attr]
+
+    def test_handle_session_control_start_camera_trigger_configured_rate(self) -> None:
+        from hapticore.core.config import SyncConfig, ZMQConfig
+        from hapticore.sync.sync_process import SyncProcess
+
+        proc = SyncProcess(
+            SyncConfig(backend="teensy", camera_trigger_rate_hz=120), ZMQConfig(),
+        )
+        client, proto = self._make_client_and_protocol()
+
+        msg = {"__msg_type__": "SessionControl", "action": "start_camera_trigger"}
+        proc._handle_session_control(client, _FakePublisher(), proto, msg)
+        assert client._serial.writes == [b"C120\n", b"T1\n"]  # type: ignore[union-attr]
 
     def test_handle_session_control_stop_camera_trigger(self) -> None:
         from hapticore.sync.sync_process import SyncProcess
@@ -665,14 +678,14 @@ class TestSyncProcessCommandRecords:
         after = time.monotonic()
 
         writes = client._serial.writes
-        assert len(pub.commands) == len(writes) == 8
+        assert len(pub.commands) == len(writes) == 9
         # Each record carries the line that was written, without its newline.
         assert [c["command"] for c in pub.commands] == [
             w.decode().rstrip("\n") for w in writes
         ]
         assert [c["command"] for c in pub.commands][:3] == ["E20", "R100", "C60"]
         assert [c["command"] for c in pub.commands][3:] == [
-            "E10", "S1", "S0", "T1", "T0",
+            "E10", "S1", "S0", "C60", "T1", "T0",
         ]
         for c in pub.commands:
             assert before <= c["timestamp"] <= after  # type: ignore[operator]

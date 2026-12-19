@@ -1,7 +1,7 @@
 """DataLoggerProcess — behavioral event and haptic state logging subprocess.
 
 Subscribes to the ZMQ event bus and haptic state stream and writes
-behavioral events (TSV) and haptic state (flat binary + JSON sidecar)
+behavioral events (TSV) and haptic state (raw msgpack payloads)
 to the session's behavior/ directory.
 """
 
@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import Any, BinaryIO, TextIO
 
 import msgpack
-import numpy as np
 import zmq
 
 from hapticore.core.config import ZMQConfig
@@ -41,8 +40,9 @@ class DataLoggerProcess(multiprocessing.Process):
       file. ParamUpdate messages are routed to a separate params TSV
       file. ``ParamUpdate.trial_number`` is the first trial that uses
       the new value.
-    - haptic_state_address / TOPIC_STATE: HapticState messages →
-      appended as float64 binary to a .bin file.
+    - haptic_state_address / TOPIC_STATE: HapticState payloads →
+      appended, byte for byte and without unpacking, to a .msgpack
+      file (a concatenation of msgpack maps).
     - display_event_address / TOPIC_EVENT: DisplayFlip messages →
       appended to a display TSV file. DisplayHeartbeat messages are
       never written; they only prove the subscription is live.
@@ -57,7 +57,7 @@ class DataLoggerProcess(multiprocessing.Process):
     ``SessionManager.start_recording()`` starts it; it opens all its
     files and writes their headers in ``run()`` before setting
     ``ready_event``, and records from then until ``stop_recording``.
-    On ``stop_recording`` it closes its files, writes the sidecar, logs
+    On ``stop_recording`` it closes its files, logs
     that it stopped, and exits its loop, so everything published before
     the stop message is written. Shutdown (``request_shutdown()``) is
     the fallback for a stop message that never arrives. If the files
@@ -75,13 +75,14 @@ class DataLoggerProcess(multiprocessing.Process):
 
     Flushing: the five TSV files are line-buffered, so each row reaches
     the OS as soon as it is written and a crash of a hapticore process
-    loses no logged rows. ``haptic.bin`` stays block-buffered; a crash
-    loses at most its last buffer (a few KB). Rows reach the OS page
+    loses no logged rows. ``haptic.msgpack`` stays block-buffered; a crash
+    loses at most its last buffer (a few KB) and may leave a truncated
+    final map, so a reader stops at the last complete one. Rows reach the OS page
     cache, not necessarily the disk, so power loss can still lose data.
 
     Orphans: ``start_parent_watchdog`` sets the shutdown event if the
-    parent process dies, so an orphaned logger closes its files and
-    writes the sidecar through the normal shutdown path.
+    parent process dies, so an orphaned logger closes its files
+    through the normal shutdown path.
 
     File layout (under session_dir/behavior/):
     - {session_id}_events.tsv: tab-separated behavioral events
@@ -96,9 +97,10 @@ class DataLoggerProcess(multiprocessing.Process):
     - {session_id}_teensy_commands.tsv: tab-separated log of every line
       ``SyncProcess`` wrote to the Teensy (timestamp_s, sequence,
       command); header only when the session has no ``SyncProcess``
-    - {session_id}_haptic.bin: flat little-endian float64 binary
-    - {session_id}_haptic.json: sidecar describing columns, dtype,
-      sample count
+    - {session_id}_haptic.msgpack: every HapticState payload as published
+      (timestamp, position, velocity, force, sequence, active_field,
+      field_state), concatenated msgpack maps; read with
+      ``msgpack.Unpacker``. Empty if no sample arrived.
     """
 
     _POLL_TIMEOUT_MS: int = 50
@@ -139,8 +141,7 @@ class DataLoggerProcess(multiprocessing.Process):
 
         behavior_dir = self._session_dir / "behavior"
         events_path = behavior_dir / f"{self._session_id}_events.tsv"
-        haptic_bin_path = behavior_dir / f"{self._session_id}_haptic.bin"
-        haptic_sidecar_path = behavior_dir / f"{self._session_id}_haptic.json"
+        haptic_path = behavior_dir / f"{self._session_id}_haptic.msgpack"
         trials_path = behavior_dir / f"{self._session_id}_trials.tsv"
         params_path = behavior_dir / f"{self._session_id}_params.tsv"
         display_path = behavior_dir / f"{self._session_id}_display.tsv"
@@ -156,7 +157,7 @@ class DataLoggerProcess(multiprocessing.Process):
         display_file: TextIO | None = None
         teensy_file: TextIO | None = None
         try:
-            events_file, haptic_file = self._open_files(events_path, haptic_bin_path)
+            events_file, haptic_file = self._open_files(events_path, haptic_path)
             trials_file = self._open_trials_file(trials_path)
             params_file = self._open_params_file(params_path)
             display_file = self._open_display_file(display_path)
@@ -287,9 +288,6 @@ class DataLoggerProcess(multiprocessing.Process):
                             haptic_file = None
                             trials_file = None
                             params_file = None
-                            self._write_haptic_sidecar(
-                                haptic_sidecar_path, haptic_sample_count,
-                            )
                             recording = False
                             logger.info(
                                 "DataLogger: recording stopped "
@@ -382,9 +380,8 @@ class DataLoggerProcess(multiprocessing.Process):
                 # Handle haptic state messages
                 if state_sub in socks and recording and haptic_file is not None:
                     _topic, payload = state_sub.recv_multipart(zmq.NOBLOCK)
-                    msg = msgpack.unpackb(payload, raw=False)
                     try:
-                        self._write_haptic_sample(haptic_file, msg)
+                        haptic_file.write(payload)
                         haptic_sample_count += 1
                     except Exception:
                         now = time.monotonic()
@@ -397,10 +394,6 @@ class DataLoggerProcess(multiprocessing.Process):
                 events_file, haptic_file, trials_file, params_file, display_file,
                 teensy_file,
             )
-            if recording:
-                self._write_haptic_sidecar(
-                    haptic_sidecar_path, haptic_sample_count,
-                )
             event_sub.close()
             state_sub.close()
             display_sub.close()
@@ -409,9 +402,9 @@ class DataLoggerProcess(multiprocessing.Process):
 
     @staticmethod
     def _open_files(
-        events_path: Path, haptic_bin_path: Path,
+        events_path: Path, haptic_path: Path,
     ) -> tuple[TextIO, BinaryIO]:
-        """Open event TSV and haptic binary files for writing.
+        """Open event TSV and haptic msgpack files for writing.
 
         Writes the TSV header line on open.
         """
@@ -419,7 +412,7 @@ class DataLoggerProcess(multiprocessing.Process):
         events_file.write(
             "timestamp_s\ttrial_number\tmsg_type\tname\tevent_code\n"
         )
-        haptic_file: BinaryIO = haptic_bin_path.open("wb")
+        haptic_file: BinaryIO = haptic_path.open("wb")
         return events_file, haptic_file
 
     @classmethod
@@ -591,45 +584,3 @@ class DataLoggerProcess(multiprocessing.Process):
                 f"event\t{msg['event_name']}\t{msg['event_code']}\n"
             )
         return None
-
-    @staticmethod
-    def _write_haptic_sample(
-        haptic_file: BinaryIO, msg: dict[str, Any],
-    ) -> None:
-        """Write one haptic state sample as 10 × little-endian float64.
-
-        Column order: timestamp, px, py, pz, vx, vy, vz, fx, fy, fz
-        """
-        row = np.array(
-            [msg["timestamp"]]
-            + msg["position"]
-            + msg["velocity"]
-            + msg["force"],
-            dtype="<f8",
-        )
-        haptic_file.write(row.tobytes())
-
-    @staticmethod
-    def _write_haptic_sidecar(
-        sidecar_path: Path, sample_count: int,
-    ) -> None:
-        """Write the JSON sidecar describing the haptic binary file."""
-        sidecar = {
-            "dtype": "float64",
-            "byte_order": "little",
-            "columns": [
-                "timestamp_s",
-                "position_x", "position_y", "position_z",
-                "velocity_x", "velocity_y", "velocity_z",
-                "force_x", "force_y", "force_z",
-            ],
-            "n_columns": 10,
-            "n_samples": sample_count,
-            "bytes_per_sample": 80,
-            "description": (
-                "Haptic device state logged by DataLoggerProcess. "
-                "Read with: np.fromfile(path, dtype=np.float64)"
-                ".reshape(-1, 10)"
-            ),
-        }
-        sidecar_path.write_text(json.dumps(sidecar, indent=2) + "\n")

@@ -52,7 +52,7 @@ Two facts constrain the design:
 
 8. A failure appears in:
    - the session log, as the ERROR line from `set_field()` and, if trials stop, the controller's stop reason;
-   - `trials.tsv`, as outcome `field_error`, with the field type and error in its extra data;
+   - `trials.tsv`, as outcome `field_error` when the failure is detected before the trial outcome is logged; if the outcome was already logged, no second trial row is written.
    - `events.tsv`, as the `_force_abort` transition;
    - `fields.tsv`, once RC.4 adds it, as the command with its response;
    - the Control Center's status, as the stop reason, when the controller stops trials.

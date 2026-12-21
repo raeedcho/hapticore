@@ -42,7 +42,6 @@ class TestLifecycle:
         state_addr, cmd_addr = _addresses()
         with fake_haptic_server(state_addr, cmd_addr):
             client = HapticClient(state_addr, cmd_addr)
-            time.sleep(1)
             client.connect()
             assert client._connected  # noqa: SLF001
             client.close()

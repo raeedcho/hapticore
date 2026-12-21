@@ -1,6 +1,6 @@
 # ADR-019: Handle presentation and handle-release safety
 
-**Status:** Accepted
+**Status:** Accepted. ADR-024 builds its trial-abort path ahead of the session phases and adds rejected force fields as a second trigger.
 **Date:** 2026-12-16
 **Supersedes:** the FT232H beam-break paragraph of ADR-013 ("What stays out of the Teensy path")
 

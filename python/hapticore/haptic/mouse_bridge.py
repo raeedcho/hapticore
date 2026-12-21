@@ -60,7 +60,7 @@ class MouseBridge(threading.Thread):
         # NOBLOCK, so pure best-effort drops are the correct behaviour here.
         dealer.connect(self._command_address)
 
-        position = [0.0, 0.0, 0.0]
+        position = [0.0, 0.0, 1.0]
         prev_time = time.monotonic()
         cmd_seq = 0
 

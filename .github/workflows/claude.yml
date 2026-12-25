@@ -195,7 +195,7 @@ jobs:
             exit 0
           fi
           denials=$(python3 - "$EXEC_FILE" 2>/dev/null <<'PY' || true
-          import json, sys
+          import json, re, sys
           text = open(sys.argv[1]).read()
           try:
               data = json.loads(text)
@@ -212,7 +212,16 @@ jobs:
                       yield from results(v)
           for r in results(data):
               for d in r.get("permission_denials") or []:
-                  print(f"{d.get('tool_name')}: {json.dumps(d.get('tool_input'))[:300]}")
+                  # Name the tool, and for a shell command only its first words with
+                  # any VAR=value prefixes dropped. The logs are public; full inputs
+                  # could carry secrets or bodies.
+                  name = d.get("tool_name")
+                  cmd = (d.get("tool_input") or {}).get("command") if name == "Bash" else None
+                  if cmd:
+                      words = [w for w in str(cmd).split() if not re.match(r"^[A-Za-z_]\w*=", w)]
+                      print(f"Bash: {' '.join(words[:3])} ...")
+                  else:
+                      print(name)
           PY
           )
           if [ -n "$denials" ]; then

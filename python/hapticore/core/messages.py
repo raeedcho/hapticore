@@ -152,6 +152,39 @@ class TrialResult:
 
 
 @dataclasses.dataclass(slots=True)
+class FieldCommand:
+    """A ``set_force_field`` command and the server's response.
+
+    Published on ``TOPIC_EVENT`` by ``BaseTask.set_field()`` after
+    ``send_command()`` returns. ``field`` is the spec exactly as sent
+    (composite wrapper and background fields included). ``timestamp`` is
+    ``time.monotonic()`` read when the response returned. ``success``,
+    ``no_reply`` and ``error`` come from the ``CommandResponse``.
+    DataLoggerProcess writes each one to ``{prefix}_fields.tsv``.
+    """
+
+    timestamp: float
+    trial_number: int
+    field: dict[str, Any]
+    success: bool
+    no_reply: bool
+    error: str | None
+
+
+@dataclasses.dataclass(slots=True)
+class AudioCue:
+    """An audio cue submitted to the sound device.
+
+    Published on ``TOPIC_EVENT`` by ``AudioPlayer`` after ``sd.play()``
+    returns without error. ``timestamp`` is ``time.monotonic()`` read then.
+    DataLoggerProcess writes each one to ``{prefix}_audio.tsv``.
+    """
+
+    timestamp: float
+    name: str
+
+
+@dataclasses.dataclass(slots=True)
 class DisplayFlip:
     """One changed display frame, published by DisplayProcess after the flip.
 
@@ -229,6 +262,8 @@ MessageType = (
     | SessionControl
     | ParamUpdate
     | TrialResult
+    | FieldCommand
+    | AudioCue
     | DisplayFlip
     | DisplayHeartbeat
     | TeensyCommand
@@ -257,6 +292,8 @@ def deserialize(
     | type[SessionControl]
     | type[ParamUpdate]
     | type[TrialResult]
+    | type[FieldCommand]
+    | type[AudioCue]
     | type[DisplayFlip]
     | type[DisplayHeartbeat]
     | type[TeensyCommand]

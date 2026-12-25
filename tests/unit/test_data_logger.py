@@ -47,7 +47,7 @@ class TestFormatEvent:
             "event_code": 3,
         }
         result = DataLoggerProcess._format_event(msg)
-        assert result == "1.234\t5\tstate\thold\t3\n"
+        assert result == "1.234\t5\tstate\thold\t3\ttarget_reached\t\n"
 
     def test_trial_event_format(self) -> None:
         msg: dict[str, Any] = {
@@ -59,7 +59,7 @@ class TestFormatEvent:
             "data": {},
         }
         result = DataLoggerProcess._format_event(msg)
-        assert result == "2.0\t5\tevent\tstimulus_on\t10\n"
+        assert result == "2.0\t5\tevent\tstimulus_on\t10\t\t{}\n"
 
     def test_unknown_message_returns_none(self) -> None:
         msg: dict[str, Any] = {
@@ -93,7 +93,7 @@ class TestFormatEvent:
         result = DataLoggerProcess._format_event(msg)
         assert result is not None
         parts = result.rstrip("\n").split("\t")
-        assert parts == ["0.5", "1", "state", "intertrial", "7"]
+        assert parts == ["0.5", "1", "state", "intertrial", "7", "hold_complete", ""]
 
     def test_trial_event_columns_order(self) -> None:
         """Verify exact tab-separated column order."""
@@ -108,7 +108,7 @@ class TestFormatEvent:
         result = DataLoggerProcess._format_event(msg)
         assert result is not None
         parts = result.rstrip("\n").split("\t")
-        assert parts == ["3.14", "12", "event", "reward", "20"]
+        assert parts == ["3.14", "12", "event", "reward", "20", "", '{"amount_ms":200}']
 
 
 # ---------------------------------------------------------------------------
@@ -126,7 +126,9 @@ class TestOpenCloseFiles:
         try:
             events_file.flush()
             first_line = events_path.read_text().splitlines()[0]
-            assert first_line == "timestamp_s\ttrial_number\tmsg_type\tname\tevent_code"
+            assert first_line == (
+                "timestamp_s\ttrial_number\tmsg_type\tname\tevent_code\ttrigger\tdata"
+            )
         finally:
             DataLoggerProcess._close_files(events_file, haptic_file)
 
@@ -816,6 +818,128 @@ class TestOpenParamsFile:
 # ---------------------------------------------------------------------------
 
 
+class TestFormatFieldAndAudio:
+    def test_field_command_row(self) -> None:
+        msg: dict[str, Any] = {
+            "timestamp": 1.5, "trial_number": 2,
+            "field": {"type": "null", "params": {}},
+            "success": False, "no_reply": True, "error": "timed\tout\nhere",
+        }
+        assert DataLoggerProcess._format_field_command(msg) == (
+            '1.5\t2\t0\t1\ttimed out here\t{"type":"null","params":{}}\n'
+        )
+
+    def test_field_command_empty_error(self) -> None:
+        msg: dict[str, Any] = {
+            "timestamp": 1.5, "trial_number": 2, "field": {"type": "null"},
+            "success": True, "no_reply": False, "error": None,
+        }
+        assert DataLoggerProcess._format_field_command(msg) == (
+            '1.5\t2\t1\t0\t\t{"type":"null"}\n'
+        )
+
+    def test_field_command_missing_key_returns_none(self) -> None:
+        assert DataLoggerProcess._format_field_command({"timestamp": 1.0}) is None
+
+    def test_audio_cue_row(self) -> None:
+        assert DataLoggerProcess._format_audio_cue(
+            {"timestamp": 3.0, "name": "reward"},
+        ) == "3.0\treward\n"
+
+    def test_state_row_sanitizes_trigger(self) -> None:
+        row = DataLoggerProcess._format_event({
+            "__msg_type__": "StateTransition", "timestamp": 1.0, "trial_number": 1,
+            "new_state": "a", "previous_state": "b", "trigger": "x\ty", "event_code": 1,
+        })
+        assert row == "1.0\t1\tstate\ta\t1\tx y\t\n"
+
+
+class TestDataLoggerFieldsAudioFiles:
+    def test_rows_written(self, tmp_path: Path) -> None:
+        from hapticore.core.messages import (
+            TOPIC_EVENT,
+            TOPIC_SESSION,
+            AudioCue,
+            FieldCommand,
+            SessionControl,
+            TrialEvent,
+            serialize,
+        )
+
+        (tmp_path / "behavior").mkdir()
+        proc, ready, ctx, pub, _cfg = _make_real_logger(tmp_path, "fa")
+        behavior = tmp_path / "behavior"
+        probe = serialize(TrialEvent(
+            timestamp=0.5, event_name="probe", event_code=0, trial_number=0, data={},
+        ))
+        spec = {"type": "composite", "params": {"fields": [
+            {"type": "channel", "params": {"axes": [1]}},
+            {"type": "spring_damper", "params": {"stiffness": 100.0}},
+        ]}}
+        try:
+            proc.start()
+            assert ready.wait(10.0)
+            _wait_for(
+                lambda: "probe" in (behavior / "s_events.tsv").read_text(),
+                "subscription",
+                lambda: pub.publish(TOPIC_EVENT, probe),
+            )
+            pub.publish(TOPIC_EVENT, serialize(FieldCommand(
+                timestamp=1.0, trial_number=3, field=spec,
+                success=False, no_reply=False, error="stiffness too high",
+            )))
+            pub.publish(TOPIC_EVENT, serialize(AudioCue(timestamp=2.0, name="go")))
+            pub.publish(TOPIC_EVENT, serialize(TrialEvent(
+                timestamp=3.0, event_name="e", event_code=4, trial_number=3,
+                data={"k": [1, 2]},
+            )))
+            pub.publish(TOPIC_SESSION, serialize(
+                SessionControl(timestamp=0.0, action="stop_recording", params={}),
+            ))
+            proc.join(15.0)
+            assert not proc.is_alive()
+        finally:
+            proc.request_shutdown()
+            proc.join(5.0)
+            if proc.is_alive():
+                proc.terminate()
+            pub.close()
+            ctx.term()
+
+        fields = (behavior / "s_fields.tsv").read_text().splitlines()
+        assert fields[0] == "timestamp_s\ttrial_number\tsuccess\tno_reply\terror\tfield"
+        ts, trial, ok, no_reply, err, field = fields[1].split("\t")
+        assert (ts, trial, ok, no_reply, err) == ("1.0", "3", "0", "0", "stiffness too high")
+        assert json.loads(field) == spec
+        assert (behavior / "s_audio.tsv").read_text().splitlines() == [
+            "timestamp_s\tcue", "2.0\tgo",
+        ]
+        events = (behavior / "s_events.tsv").read_text().splitlines()
+        assert events[-1] == '3.0\t3\tevent\te\t4\t\t{"k":[1,2]}'
+        assert "FieldCommand" not in "".join(events)
+
+    def test_header_only_when_nothing_arrives(self, tmp_path: Path) -> None:
+        (tmp_path / "behavior").mkdir()
+        proc, ready, ctx, pub, _cfg = _make_real_logger(tmp_path, "fe")
+        try:
+            proc.start()
+            assert ready.wait(10.0)
+            # Files are created before ready, with nothing published yet.
+            proc.request_shutdown()
+            proc.join(15.0)
+            assert not proc.is_alive()
+        finally:
+            if proc.is_alive():
+                proc.terminate()
+            pub.close()
+            ctx.term()
+        behavior = tmp_path / "behavior"
+        assert (behavior / "s_fields.tsv").read_text() == (
+            "timestamp_s\ttrial_number\tsuccess\tno_reply\terror\tfield\n"
+        )
+        assert (behavior / "s_audio.tsv").read_text() == "timestamp_s\tcue\n"
+
+
 class TestDataLoggerRouting:
     def test_param_update_routed_to_params_file(self, tmp_path: Path) -> None:
         import multiprocessing
@@ -925,6 +1049,8 @@ class TestLineBufferedOpeners:
             (DataLoggerProcess._open_trials_file, "trials.tsv", "1.0\t1\t0\tsuccess\t{}\t{}\t{}\n"),
             (DataLoggerProcess._open_params_file, "params.tsv", "1.0\t1\tp\t1\t2\n"),
             (DataLoggerProcess._open_display_file, "display.tsv", "1.0\t0\t0.9\t1\t[]\n"),
+            (DataLoggerProcess._open_fields_file, "fields.tsv", "1.0\t1\t1\t0\t\t{}\n"),
+            (DataLoggerProcess._open_audio_file, "audio.tsv", "1.0\tgo\n"),
         ],
     )
     def test_row_visible_without_flush(
@@ -1064,7 +1190,9 @@ class TestLoggerStartup:
             assert ready.wait(10.0)
             behavior = tmp_path / "behavior"
             headers = {
-                "s_events.tsv": "timestamp_s\ttrial_number\tmsg_type\tname\tevent_code\n",
+                "s_events.tsv": (
+                    "timestamp_s\ttrial_number\tmsg_type\tname\tevent_code\ttrigger\tdata\n"
+                ),
                 "s_trials.tsv": (
                     "timestamp_s\ttrial_number\tblock_number\t"
                     "outcome\tcondition\tparams\textra_data\n"

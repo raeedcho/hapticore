@@ -721,6 +721,22 @@ class TestInfrastructureLifecycle:
             finally:
                 mgr.stop()
 
+    def test_start_passes_publisher_to_audio_factory(
+        self, minimal_config: ExperimentConfig,
+    ) -> None:
+        with patch(
+            "hapticore.session.manager.make_audio_interface",
+        ) as mock_audio_factory:
+            mock_audio_factory.return_value = contextlib.nullcontext(MagicMock())
+            mgr = SessionManager(minimal_config)
+            mgr.start()
+            try:
+                mock_audio_factory.assert_called_once()
+                assert mock_audio_factory.call_args.args[0] is minimal_config.audio
+                assert mock_audio_factory.call_args.kwargs["publisher"] is mgr.publisher
+            finally:
+                mgr.stop()
+
     def test_stop_cleans_up_zmq(
         self, minimal_config: ExperimentConfig,
     ) -> None:

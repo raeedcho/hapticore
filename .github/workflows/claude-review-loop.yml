@@ -85,6 +85,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y bubblewrap socat
 
       - name: Review
+        id: review
         if: fromJSON(steps.ctx.outputs.round) <= fromJSON(env.MAX_ROUNDS)
         uses: anthropics/claude-code-action@v1
         with:
@@ -94,6 +95,8 @@ jobs:
           allowed_bots: "claude[bot]"
           prompt: |
             Review pull request #${{ github.event.pull_request.number }} in ${{ github.repository }}. This is automated review round ${{ steps.ctx.outputs.round }} of ${{ env.MAX_ROUNDS }}. The PR closes: ${{ steps.ctx.outputs.issues }}.
+
+            Tools in this run: use Read, Grep, and Glob for files, never cat, ls, head, or git. The only shell commands allowed are the gh commands named below, each run on its own: no pipes, no `&&`, no redirection, no `$(...)`. Anything else is refused.
 
             Read first:
             - The PR and its diff: `gh pr view`, `gh pr diff`. Check CI with `gh pr checks`; if checks are still running, say so rather than waiting.
@@ -110,7 +113,7 @@ jobs:
             - AGENTS.md: a rule the change breaks. Quote the rule.
             Style, naming, and refactoring ideas are never blocking; list at most three as optional. Don't re-raise an earlier round's item that the code now fixes or that a reply answered convincingly; list it as resolved instead.
 
-            Comment on each blocking problem that maps to specific lines with mcp__github_inline_comment__create_inline_comment. Then post exactly one summary comment with `gh pr comment`, in this form:
+            Comment on each blocking problem that maps to specific lines with mcp__github_inline_comment__create_inline_comment. Then post exactly one summary comment: write it with the Write tool to /tmp/claude-review.md, and post it with `gh pr comment ${{ github.event.pull_request.number }} --body-file /tmp/claude-review.md`. The summary takes this form, starting with the marker line:
 
             <!-- claude-review round ${{ steps.ctx.outputs.round }} -->
             ### Claude review, round ${{ steps.ctx.outputs.round }} of ${{ env.MAX_ROUNDS }}: <Changes requested, or Ready for human review>
@@ -126,9 +129,11 @@ jobs:
             @claude Fix the blocking problems in this review, and nothing else. Run the checks in AGENTS.md, then commit all the fixes in one commit. If you disagree with an item, leave that code unchanged and explain why in your progress comment.
 
             The handoff line is: @${{ github.repository_owner }} ready for your review.
+          # Write is for the summary file. This job can't commit or push, so a
+          # stray write only touches this throwaway runner.
           claude_args: >-
             --model opus
-            --allowedTools "Read,Grep,Glob,Bash(gh pr view *),Bash(gh pr diff *),Bash(gh pr checks *),Bash(gh pr comment *),Bash(gh issue view *),mcp__github_inline_comment__create_inline_comment"
+            --allowedTools "Read,Grep,Glob,Write,Bash(gh pr view *),Bash(gh pr diff *),Bash(gh pr checks *),Bash(gh pr comment *),Bash(gh issue view *),mcp__github_inline_comment__create_inline_comment"
           # These gh calls need GitHub's network, which the sandbox refuses in an
           # unattended run, so they run outside it. Passed here so it lands in
           # user-level settings, which Pitt's policy honors.
@@ -144,3 +149,50 @@ jobs:
                 ]
               }
             }
+
+      # A review that ends without its summary comment fails here, rather than
+      # passing silently. The execution log lists any tool calls the run
+      # refused, which is the usual reason; this prints them without needing
+      # show_full_output.
+      - name: Check that the review posted
+        if: always() && fromJSON(steps.ctx.outputs.round) <= fromJSON(env.MAX_ROUNDS)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          ROUND: ${{ steps.ctx.outputs.round }}
+          EXEC_FILE: ${{ steps.review.outputs.execution_file }}
+        run: |
+          if [ -n "$EXEC_FILE" ] && [ -f "$EXEC_FILE" ]; then
+            denials=$(python3 - "$EXEC_FILE" 2>/dev/null <<'PY' || true
+          import json, sys
+          text = open(sys.argv[1]).read()
+          try:
+              data = json.loads(text)
+          except ValueError:  # one JSON object per line
+              data = [json.loads(l) for l in text.splitlines() if l.strip()[:1] in "{["]
+          def results(x):
+              if isinstance(x, dict):
+                  if x.get("type") == "result":
+                      yield x
+                  for v in x.values():
+                      yield from results(v)
+              elif isinstance(x, list):
+                  for v in x:
+                      yield from results(v)
+          for r in results(data):
+              for d in r.get("permission_denials") or []:
+                  print(f"{d.get('tool_name')}: {json.dumps(d.get('tool_input'))[:300]}")
+          PY
+            )
+            if [ -n "$denials" ]; then
+              echo "::warning::The review run refused these tool calls:"
+              echo "$denials"
+            fi
+          fi
+          posted=$(gh api --paginate "repos/${{ github.repository }}/issues/$PR/comments" \
+            --jq ".[] | select(.body | contains(\"<!-- claude-review round $ROUND -->\")) | .id" | wc -l)
+          if [ "$posted" -eq 0 ]; then
+            echo "::error::Review round $ROUND finished without posting its summary comment."
+            exit 1
+          fi
+          echo "Round $ROUND summary posted."

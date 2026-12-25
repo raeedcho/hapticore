@@ -110,6 +110,7 @@ The environment is already set up: locally by the human, in Copilot's cloud by .
 
 ## Teensy firmware (`firmware/teensy/`)
 
+- A firmware change merges only after the human runs the Teensy hardware suite on the bench. Say in the PR description that the bench run is pending.
 - Outputs are 3.3 V logic; don't assume 5 V TTL.
 - The camera trigger and 1 Hz sync run on `IntervalTimer`s, never `delay()` or `millis()` loops. To change a running timer's period, use `update()`, not `end()` then `begin()`.
 - Serial parsing in `loop()` is non-blocking; never use `readString()`.
@@ -120,8 +121,9 @@ The environment is already set up: locally by the human, in Copilot's cloud by .
 
 ## Hardware tests (agents may write them; the human runs them)
 
-- Markers: `hardware`, plus `interactive` for feel tests.
+- Markers: `hardware`, plus `interactive` for feel tests and scope checks.
 - Feel tests all live in `tests/hardware/test_interactive_fields.py`, one class per field. They use `run_timed_evaluation()` and the function-scoped `client` fixture. That fixture is a `HapticClient` whose background heartbeat satisfies the server's 500 ms watchdog, and it reverts to NullField on teardown.
+- Only one process can hold the Teensy port. A test that starts `SyncProcess` must not use the `teensy` or `bench` fixtures.
 - Never send a single heartbeat and then block on `input()`. The server reverts to NullField after 500 ms without a heartbeat.
 - Shared fixtures and helpers are in `tests/hardware/conftest.py`.
 

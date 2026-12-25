@@ -96,7 +96,7 @@ jobs:
           prompt: |
             Review pull request #${{ github.event.pull_request.number }} in ${{ github.repository }}. This is automated review round ${{ steps.ctx.outputs.round }} of ${{ env.MAX_ROUNDS }}. The PR closes: ${{ steps.ctx.outputs.issues }}.
 
-            Tools in this run: use Read, Grep, and Glob for files. Run each gh command on its own, with no pipes, `&&`, or `$(...)`. Shell commands run in a sandbox whose network reaches only api.github.com, and the file-writing tools are refused.
+            Tools in this run: use Read, Grep, and Glob for files. Run each gh command on its own, with no pipes, `&&`, or `$(...)`. Shell commands run in a sandbox whose network reaches only api.github.com.
 
             Read first:
             - The PR and its diff: `gh pr view`, `gh pr diff`. Check CI with `gh pr checks`; if checks are still running, say so rather than waiting.
@@ -129,16 +129,18 @@ jobs:
             @claude Fix the blocking problems in this review, and nothing else. Run the checks in AGENTS.md, then commit all the fixes in one commit. If you disagree with an item, leave that code unchanged and explain why in your progress comment.
 
             The handoff line is: @${{ github.repository_owner }} ready for your review.
-          # Under Pitt's policy, commands that run outside the sandbox have been
-          # refused even when they match this list; commands inside it run.
+          # --permission-mode auto is required while allowed_bots is set. The
+          # action normally runs Claude in auto mode, where a safety review decides
+          # each tool call. allowed_bots makes it fall back to denying any call no
+          # allow rule covers, and Pitt's managed settings (allowManagedPermissionRulesOnly)
+          # make Claude Code ignore this workflow's allow rules, so every call is
+          # denied. That's why every bot-enabled run on 2026-12-25 failed.
           claude_args: >-
             --model opus
+            --permission-mode auto
             --allowedTools "Read,Grep,Glob,Bash(gh pr view *),Bash(gh pr diff *),Bash(gh pr checks *),Bash(gh pr comment *),Bash(gh issue view *),mcp__github_inline_comment__create_inline_comment"
-          # gh runs inside the sandbox, where it's auto-allowed, and this opens
-          # the sandbox's network to GitHub's API only. Don't exclude gh from
-          # the sandbox instead: excluded commands need an allow rule, which
-          # Pitt's policy ignores, so they're refused. Passed here so it lands
-          # in user-level settings.
+          # gh runs inside the sandbox; this opens the sandbox's network to
+          # GitHub's API only. Passed here so it lands in user-level settings.
           settings: |
             {
               "sandbox": {

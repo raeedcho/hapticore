@@ -479,3 +479,64 @@ class TestHapticServerLogCapture:
                 with make_haptic_interface(cfg, ZMQConfig(), log_dir=Path("/unused")):
                     pass
         assert any("not captured" in r.getMessage() for r in caplog.records)
+
+
+class TestHapticStartupProgress:
+    """on_progress is called before the spawn and on every readiness pass."""
+
+    def _run(
+        self, tmp_path: Path, *, auto_calibrate: bool,
+    ) -> tuple[list[str | None], list[str]]:
+        cfg = HapticConfig(
+            backend="dhd",
+            dhd=DhdConfig(
+                server_binary=_make_stand_in(tmp_path),
+                auto_calibrate=auto_calibrate,
+                startup_timeout_s=10.0,
+            ),
+        )
+        order: list[str] = []
+        notices: list[str | None] = []
+        probes = {"n": 0}
+
+        def alive(*args: Any, **kwargs: Any) -> bool:
+            probes["n"] += 1
+            # 1st call is the pre-spawn probe; then fail 3 times, then succeed.
+            return probes["n"] >= 5
+
+        fake_proc = MagicMock(spec=subprocess.Popen)
+        fake_proc.poll.return_value = None
+
+        def record(notice: str | None) -> None:
+            notices.append(notice)
+            order.append("progress")
+
+        def popen(*a: Any, **k: Any) -> MagicMock:
+            order.append("popen")
+            return fake_proc
+
+        with (
+            patch("hapticore.haptic._haptic_server_alive", side_effect=alive),
+            patch("hapticore.haptic.subprocess.Popen", side_effect=popen),
+            patch("hapticore.haptic._terminate_server"),
+            make_haptic_interface(cfg, ZMQConfig(), on_progress=record),
+        ):
+            pass
+        return notices, order
+
+    def test_calibrating_server_reports_notice_before_popen_and_each_pass(
+        self, tmp_path: Path,
+    ) -> None:
+        notices, order = self._run(tmp_path, auto_calibrate=True)
+        notice = "Starting haptic server: keep hands clear while it calibrates"
+        assert order[0] == "progress"
+        assert order.index("popen") == 1
+        # one pre-spawn call + one per readiness pass (3 failed probes + 1 success)
+        assert notices == [notice] * 5
+
+    def test_non_calibrating_server_reports_none_each_pass(
+        self, tmp_path: Path,
+    ) -> None:
+        notices, order = self._run(tmp_path, auto_calibrate=False)
+        assert notices == [None] * 4
+        assert order == ["popen", "progress", "progress", "progress", "progress"]

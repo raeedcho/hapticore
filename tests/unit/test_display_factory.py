@@ -194,3 +194,26 @@ class TestWaitForDisplayReady:
                     pass
 
         fake_proc.request_shutdown.assert_called_once()
+
+
+class TestDisplayStartupProgress:
+    def test_on_progress_called_repeatedly_while_waiting(
+        self, publisher: EventPublisher,
+    ) -> None:
+        cfg = DisplayConfig(backend="psychopy")
+        fake_proc = MagicMock()
+        fake_proc.is_alive.return_value = True
+        zmq_cfg = ZMQConfig(display_event_address=make_ipc_address("test_dev"))
+        notices: list[str | None] = []
+
+        with patch(
+            "hapticore.display.process.DisplayProcess", return_value=fake_proc,
+        ), patch("hapticore.display.factory._DISPLAY_READY_TIMEOUT_S", 0.3):
+            with pytest.raises(RuntimeError, match="did not confirm"):
+                with make_display_interface(
+                    cfg, zmq_cfg, publisher=publisher, on_progress=notices.append,
+                ):
+                    pass
+
+        assert len(notices) >= 2
+        assert all(n is None for n in notices)

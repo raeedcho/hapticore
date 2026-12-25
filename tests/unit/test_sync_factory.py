@@ -196,3 +196,33 @@ class TestMakeSyncInterface:
         with pytest.raises(ValueError, match="Unknown sync backend"):
             with make_sync_interface(cfg, ZMQConfig(), publisher=publisher):
                 pass
+
+
+class TestSyncStartupProgress:
+    def test_on_progress_called_on_every_poll_pass(
+        self, publisher: EventPublisher,
+    ) -> None:
+        cfg = SyncConfig(backend="teensy")
+        fake_proc = MagicMock()
+        calls = {"n": 0}
+        captured: dict[str, Any] = {}
+
+        def is_alive() -> bool:
+            calls["n"] += 1
+            if calls["n"] >= 3:
+                captured["ready"].set()
+            return True
+
+        fake_proc.is_alive.side_effect = is_alive
+
+        def make(*args: Any, **kwargs: Any) -> MagicMock:
+            captured["ready"] = kwargs["ready_event"]
+            return fake_proc
+
+        notices: list[str | None] = []
+        with patch("hapticore.sync.sync_process.SyncProcess", side_effect=make):
+            with make_sync_interface(
+                cfg, ZMQConfig(), publisher=publisher, on_progress=notices.append,
+            ):
+                pass
+        assert notices == [None, None, None]

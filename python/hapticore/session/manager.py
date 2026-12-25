@@ -19,6 +19,7 @@ import random
 import re
 import secrets
 import time
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -224,9 +225,14 @@ class SessionManager:
         self._status_dashboard_proc: StatusDashboardProcess | None = None
         self._status_dashboard_started: bool = False
 
+        # Startup-progress callback, set only while start() runs.
+        self._on_progress: Callable[[str | None], None] | None = None
+
     # -- Process lifecycle --------------------------------------------------
 
-    def start(self) -> None:
+    def start(
+        self, *, on_progress: Callable[[str | None], None] | None = None,
+    ) -> None:
         """Start all session infrastructure and recording subprocesses.
 
         1. Validate backend compatibility.
@@ -240,7 +246,18 @@ class SessionManager:
            segment starts its own DataLoggerProcess in start_recording(),
            and stop_recording() stops it.)
         8. Record session start time.
+
+        ``on_progress`` is called with a notice string or ``None`` ("still
+        starting") at least every 0.5 s during startup waits. It is held
+        only for the duration of this call and passed to each factory.
         """
+        self._on_progress = on_progress
+        try:
+            self._start(on_progress)
+        finally:
+            self._on_progress = None
+
+    def _start(self, on_progress: Callable[[str | None], None] | None) -> None:
         # Validate backend compatibility before launching anything.
         if (
             self._config.haptic.backend == "dhd"
@@ -283,6 +300,7 @@ class SessionManager:
                     self._config.haptic, self._zmq_config,
                     context=self._ctx, mouse_queue=self._mouse_queue,
                     log_dir=self._session_dir / "logs",
+                    on_progress=on_progress,
                 )
             )
             self._display = self._exit_stack.enter_context(
@@ -290,6 +308,7 @@ class SessionManager:
                     self._config.display, self._zmq_config,
                     publisher=self._publisher, mouse_queue=self._mouse_queue,
                     log_dir=self._session_dir / "logs",
+                    on_progress=on_progress,
                 )
             )
 
@@ -325,6 +344,7 @@ class SessionManager:
                     self._config.sync, self._zmq_config,
                     publisher=self._publisher,
                     log_dir=self._session_dir / "logs",
+                    on_progress=on_progress,
                 )
             )
 
@@ -843,6 +863,8 @@ class SessionManager:
         try:
             deadline = time.monotonic() + _RIPPLE_READY_TIMEOUT_S
             while not ready_event.is_set():
+                if self._on_progress is not None:
+                    self._on_progress(None)
                 if not proc.is_alive():
                     raise RuntimeError(
                         f"RippleProcess died during startup "
@@ -1007,6 +1029,8 @@ class SessionManager:
         try:
             deadline = time.monotonic() + _WORKSPACE_MIRROR_READY_TIMEOUT_S
             while not ready_event.is_set():
+                if self._on_progress is not None:
+                    self._on_progress(None)
                 if not proc.is_alive():
                     raise RuntimeError(
                         f"WorkspaceMirrorProcess died during startup "
@@ -1073,6 +1097,8 @@ class SessionManager:
         try:
             deadline = time.monotonic() + _STATUS_DASHBOARD_READY_TIMEOUT_S
             while not ready_event.is_set():
+                if self._on_progress is not None:
+                    self._on_progress(None)
                 if not proc.is_alive():
                     raise RuntimeError(
                         f"StatusDashboardProcess died during startup "

@@ -35,6 +35,7 @@ from hapticore.core.config import (
     SubjectConfig,
     SyncConfig,
     TaskConfig,
+    ZMQConfig,
 )
 from hapticore.core.interfaces import DisplayInterface, HapticInterface, SyncInterface
 from hapticore.core.messages import TOPIC_SESSION
@@ -1169,5 +1170,102 @@ class TestSessionNotes:
             assert len(records) == 2
             assert "first" in records[0].getMessage()
             assert "second" in records[1].getMessage()
+        finally:
+            mgr.stop()
+
+
+class TestStartupProgress:
+    @staticmethod
+    def _fake_proc_factory(
+        pass_count: int,
+    ) -> tuple[MagicMock, Any]:
+        """A fake process whose ready_event is set on its ``pass_count``-th poll."""
+        fake_proc = MagicMock()
+        calls = {"n": 0}
+        captured: dict[str, Any] = {}
+
+        def is_alive() -> bool:
+            calls["n"] += 1
+            if calls["n"] >= pass_count:
+                captured["ready"].set()
+            return True
+
+        fake_proc.is_alive.side_effect = is_alive
+
+        def make(*args: Any, **kwargs: Any) -> MagicMock:
+            captured["ready"] = kwargs["ready_event"]
+            return fake_proc
+
+        return fake_proc, make
+
+    def test_start_passes_callback_to_each_factory(
+        self, minimal_config: ExperimentConfig,
+    ) -> None:
+        def cb(notice: str | None) -> None:
+            pass
+
+        with patch(
+            "hapticore.session.manager.make_haptic_interface",
+            return_value=contextlib.nullcontext(MagicMock(spec=HapticInterface)),
+        ) as haptic, patch(
+            "hapticore.session.manager.make_display_interface",
+            return_value=contextlib.nullcontext(MagicMock(spec=DisplayInterface)),
+        ) as display, patch(
+            "hapticore.session.manager.make_sync_interface",
+            return_value=contextlib.nullcontext(MagicMock(spec=SyncInterface)),
+        ) as sync:
+            mgr = SessionManager(minimal_config)
+            mgr.start(on_progress=cb)
+            try:
+                assert haptic.call_args.kwargs["on_progress"] is cb
+                assert display.call_args.kwargs["on_progress"] is cb
+                assert sync.call_args.kwargs["on_progress"] is cb
+            finally:
+                mgr.stop()
+
+    def test_ripple_wait_reports_every_pass(
+        self, ripple_config: ExperimentConfig,
+    ) -> None:
+        _, make = self._fake_proc_factory(3)
+        notices: list[str | None] = []
+        with patch("hapticore.session.manager.RippleProcess", side_effect=make):
+            mgr = SessionManager(ripple_config)
+            mgr.start(on_progress=notices.append)
+            try:
+                assert notices.count(None) >= 3
+            finally:
+                mgr.stop()
+
+    @pytest.mark.parametrize(
+        ("starter", "proc_cls"),
+        [
+            ("_start_workspace_mirror", "WorkspaceMirrorProcess"),
+            ("_start_status_dashboard", "StatusDashboardProcess"),
+        ],
+    )
+    def test_dashboard_waits_report_every_pass(
+        self, minimal_config: ExperimentConfig, starter: str, proc_cls: str,
+    ) -> None:
+        config = minimal_config.model_copy(update={"dashboard": MagicMock()})
+        _, make = self._fake_proc_factory(3)
+        notices: list[str | None] = []
+        mgr = SessionManager(config)
+        mgr._zmq_config = ZMQConfig()  # noqa: SLF001
+        mgr._on_progress = notices.append  # noqa: SLF001
+        with patch(f"hapticore.session.manager.{proc_cls}", side_effect=make), patch.object(
+            mgr, "_log_dir", return_value=None,
+        ), patch("hapticore.session.manager._WORKSPACE_MIRROR_SUBSCRIPTION_GRACE_S", 0), patch(
+            "hapticore.session.manager._STATUS_DASHBOARD_SUBSCRIPTION_GRACE_S", 0,
+        ):
+            getattr(mgr, starter)()
+        assert notices == [None, None, None]
+
+    def test_callback_cleared_after_start(
+        self, minimal_config: ExperimentConfig,
+    ) -> None:
+        mgr = SessionManager(minimal_config)
+        mgr.start(on_progress=lambda n: None)
+        try:
+            assert mgr._on_progress is None  # noqa: SLF001
         finally:
             mgr.stop()

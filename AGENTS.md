@@ -47,6 +47,7 @@ The environment is already set up: locally by the human, in Copilot's cloud by .
 - Hardware is accessed through the Protocols in `core/interfaces.py`, built by `make_<role>_interface()` factories. Single-choice subsystems use a `backend:` discriminator; optional ones are `X | None = None`. Recording is the deliberate exception, because several recording systems can be active at once (ADR-015).
 - Invalid configs fail at load time. Constrain numeric fields (`Field(gt=…, le=…)`) or add validators.
 - Tabular outputs are TSV, never CSV.
+- Any change to an on-disk format bumps `DATA_FORMAT_VERSION`, adds that version's snapshot under `tests/fixtures/data_format/`, and updates `docs/architecture.md` § Data directory structure. Never edit an existing snapshot. A change of meaning that keeps the names, such as a column's units or clock, needs a bump too, and the snapshot test can't catch it.
 
 ## Python
 

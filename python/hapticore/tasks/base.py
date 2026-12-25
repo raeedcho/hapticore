@@ -9,13 +9,16 @@ state machine at runtime.
 from __future__ import annotations
 
 import dataclasses
+import logging
 import time
 import uuid
 from abc import ABC
 from collections.abc import Callable
 from typing import Any, ClassVar
 
-from hapticore.core.messages import Command
+from hapticore.core.messages import Command, CommandResponse
+
+logger = logging.getLogger(__name__)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -90,6 +93,10 @@ class BaseTask(ABC):
     INITIAL_STATE: str
     STATE_CODES: ClassVar[dict[str, int]] = {}
     HARDWARE: dict[str, type] = {}
+
+    # Pending set_field() failure (ADR-024) and the field type that caused it.
+    _field_failure: CommandResponse | None = None
+    _field_failure_type: str = ""
 
     def setup(
         self,
@@ -213,6 +220,10 @@ class BaseTask(ABC):
         If background_fields is non-empty, wraps the primary field in a
         composite alongside the background fields. When background_fields
         is empty, sends the primary field directly (no composite wrapper).
+
+        Never raises. A rejected or unanswered command is logged and kept as
+        the pending failure for the controller to collect through
+        ``pop_field_failure()``; tasks don't check the result (ADR-024).
         """
         if self.background_fields:
             params: dict[str, Any] = {
@@ -227,8 +238,27 @@ class BaseTask(ABC):
         else:
             params = {"type": field_type, "params": field_params}
 
-        self.haptic.send_command(Command(
+        response = self.haptic.send_command(Command(
             command_id=self.new_command_id(),
             method="set_force_field",
             params=params,
         ))
+        if not response.success:
+            logger.error(
+                "set_force_field failed for field '%s': %s",
+                field_type, response.error,
+            )
+            # The first failure is the one reported.
+            if self._field_failure is None:
+                self._field_failure = response
+                self._field_failure_type = field_type
+
+    def pop_field_failure(self) -> CommandResponse | None:
+        """Return the pending ``set_field()`` failure and clear it."""
+        failure = self._field_failure
+        self._field_failure = None
+        return failure
+
+    def last_field_failure_type(self) -> str:
+        """Field type of the failure last returned by ``pop_field_failure()``."""
+        return self._field_failure_type

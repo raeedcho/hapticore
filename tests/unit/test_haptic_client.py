@@ -235,6 +235,7 @@ class TestCommands:
                 )
         assert resp.success is False
         assert resp.error  # non-empty error message
+        assert resp.no_reply is False  # the server answered
 
     def test_command_timeout_returns_failure(self) -> None:
         state_addr, cmd_addr = _addresses()
@@ -254,6 +255,7 @@ class TestCommands:
                     )
                 assert resp.success is False
                 assert "timed out" in (resp.error or "")
+                assert resp.no_reply is True
             finally:
                 pub.close()
                 router.close()

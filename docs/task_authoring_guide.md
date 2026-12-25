@@ -472,6 +472,10 @@ self.set_field("null", {})
 If `background_fields` is empty (the default), `set_field()` sends the
 primary field directly with no composite wrapper.
 
+`set_field()` never raises and returns nothing. Tasks don't check its result: if
+the server rejects the field (or doesn't reply), the controller ends the trial
+with outcome `field_error` (ADR-024).
+
 Example — constrain to a horizontal plane (free in X and Y, held at Z=0):
 
 ```python

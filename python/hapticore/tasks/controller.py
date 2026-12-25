@@ -46,6 +46,9 @@ from hapticore.tasks.trial_manager import TrialManager
 
 logger = logging.getLogger(__name__)
 
+# Consecutive trials with a rejected force field before trials stop (ADR-024).
+_MAX_CONSECUTIVE_FIELD_ERRORS = 3
+
 # isinstance() needs the concrete classes; ``Distribution`` is an Annotated union.
 _DISTRIBUTION_TYPES = (Uniform, TruncatedNormal, TruncatedExponential, Choice)
 
@@ -118,6 +121,11 @@ class TaskController:
         self._running = False
         self._stop_requested = False
         self._trial_ended = False
+        # Why the controller stopped trials itself (ADR-024); None otherwise.
+        self.stop_reason: str | None = None
+        self._field_error_streak = 0
+        # True once the current trial has been counted as a field-error trial.
+        self._trial_had_field_error = False
         self._machine: Machine | None = None
         # Test synchronization point: set after the SIGINT handler is
         # installed in run(), cleared when restored.  Allows tests to wait
@@ -145,6 +153,8 @@ class TaskController:
             after_state_change=self._on_state_change,
             send_event=True,
         )
+        # Unconditional abort to the initial state, used by _abort_trial().
+        self._machine.add_transition("_force_abort", "*", self.task.INITIAL_STATE)
 
         # Wire the task into the runtime
         hardware = {
@@ -160,6 +170,13 @@ class TaskController:
             trial_manager=self.trial_manager,
             timer_manager=self.timer,
         )
+
+        failure = self.task.pop_field_failure()
+        if failure is not None:
+            raise RuntimeError(
+                f"Force field '{self.task.last_field_failure_type()}' was rejected "
+                f"during task setup: {failure.error}"
+            )
 
     def _validate_state_codes(self) -> None:
         """Check that ``STATE_CODES`` gives every state one unique code, 1 to 239."""
@@ -484,6 +501,9 @@ class TaskController:
             raise RuntimeError(
                 "start_first_trial() called while controller already running"
             )
+        self.stop_reason = None
+        self._field_error_streak = 0
+        self._trial_had_field_error = False
         if not self._start_next_trial():
             logger.warning("No trials to run")
             return False
@@ -505,6 +525,9 @@ class TaskController:
         if not self._running:
             return False
 
+        # A failure from start_first_trial() (or a previous tick) surfaces here.
+        self._handle_field_failure()
+
         # 1. Read haptic state
         haptic_state = self.haptic.get_latest_state()
 
@@ -512,10 +535,12 @@ class TaskController:
         expired = self.timer.check()
         for trigger_name in expired:
             self.task.trigger(trigger_name)
+        self._handle_field_failure()
 
         # 3. Let the task check triggers based on haptic state
         if haptic_state is not None:
             self.task.check_triggers(haptic_state)
+        self._handle_field_failure()
 
         # 4. Handle deferred trial advancement
         if self._trial_ended:
@@ -523,14 +548,78 @@ class TaskController:
             trial_log = self.trial_manager.get_trial_log()
             outcome = trial_log[-1]["outcome"] if trial_log else ""
             self.task.on_trial_end(outcome)
+            self._end_trial_bookkeeping()
             if not self.trial_manager.is_complete:
                 self._start_next_trial()
+        self._handle_field_failure()
 
         # 5. Check if session is complete
         if self.trial_manager.is_complete and self.task.state == self.task.INITIAL_STATE:
             self._running = False
 
         return self._running
+
+    def _end_trial_bookkeeping(self) -> None:
+        """Reset the consecutive-rejection count after a trial with no rejection."""
+        if not self._trial_had_field_error:
+            self._field_error_streak = 0
+
+    def _abort_trial(self, outcome: str, **extra: Any) -> None:
+        """End the current trial from outside a transition callback (ADR-019)."""
+        self.timer.cancel_all()
+        if not self.trial_manager.current_trial_logged:
+            self.task.log_trial(outcome, **extra)
+        trial_log = self.trial_manager.get_trial_log()
+        logged_outcome = trial_log[-1]["outcome"] if trial_log else outcome
+        self.task.on_trial_end(logged_outcome)
+        if self.task.state != self.task.INITIAL_STATE:
+            self.task.trigger("_force_abort")
+
+    def _request_field_stop(self, reason: str) -> None:
+        self.stop_reason = reason
+        logger.error(reason)
+        self.trial_manager.request_stop(after="trial")
+
+    def _handle_field_failure(self) -> None:
+        """Act on a pending ``set_field()`` failure (ADR-024).
+
+        Runs between steps of ``tick()``, never inside a transition callback.
+        """
+        failure = self.task.pop_field_failure()
+        if failure is None:
+            return
+        field_type = self.task.last_field_failure_type()
+        error = failure.error or ""
+
+        # Count once per trial, whatever the number of rejections in it.
+        if not self._trial_had_field_error:
+            self._trial_had_field_error = True
+            self._field_error_streak += 1
+
+        if self.task.state == self.task.INITIAL_STATE:
+            # Between trials: nothing to abort, only count.
+            self._check_field_escalation(failure.no_reply, field_type, error)
+            return
+
+        self._abort_trial("field_error", field=field_type, error=error)
+        self._check_field_escalation(failure.no_reply, field_type, error)
+        if not self.trial_manager.is_complete:
+            self._start_next_trial()
+
+    def _check_field_escalation(
+        self, no_reply: bool, field_type: str, error: str
+    ) -> None:
+        if no_reply:
+            self._request_field_stop(
+                f"Stopped trials: the haptic server didn't reply to "
+                f"set_force_field ({error})"
+            )
+        elif self._field_error_streak >= _MAX_CONSECUTIVE_FIELD_ERRORS:
+            self._request_field_stop(
+                f"Stopped trials: force fields were rejected in "
+                f"{self._field_error_streak} trials in a row "
+                f"(last: {field_type}: {error})"
+            )
 
     def stop(self) -> None:
         """Signal the main loop to stop after the current iteration."""
@@ -585,6 +674,7 @@ class TaskController:
         if condition is None:
             return False
         self.task.trial_number = self.trial_manager.current_trial
+        self._trial_had_field_error = False
 
         # Apply pending param updates before the trial begins
         self._apply_pending_params()

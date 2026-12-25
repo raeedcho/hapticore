@@ -87,6 +87,9 @@ class CommandResponse:
     success: bool
     result: dict[str, Any]
     error: str | None = None
+    #: True when the client built this response because no valid reply
+    #: arrived (timeout, socket error, malformed reply). The server never sets it.
+    no_reply: bool = False
 
 
 @dataclasses.dataclass(slots=True)

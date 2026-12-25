@@ -1,0 +1,146 @@
+name: Claude Code Review
+
+# Reviews a PR against the issue it closes, AGENTS.md, and the ADRs it touches,
+# and runs a short review/fix loop with claude.yml before your own review:
+#
+#   1. You start it by opening a non-draft PR or marking a draft ready.
+#   2. Claude (Opus) comments inline on blocking problems and posts one summary.
+#      On a PR Claude opened, a summary with blocking problems ends with a
+#      marked @claude fix request, which claude.yml acts on.
+#   3. Claude's fix push starts the next round. The last round, and every round
+#      on a PR you opened yourself, never asks for fixes; it pings you instead.
+#
+# Two independent limits stop the loop: this workflow stops reviewing after
+# MAX_ROUNDS summaries, and claude.yml refuses fix requests beyond its
+# MAX_FIX_REQUESTS. Keep MAX_FIX_REQUESTS = MAX_ROUNDS - 1.
+#
+# Read-only: no tests, since CI runs those. Don't make this a required status
+# check: the paths-ignore filter would leave docs-only PRs waiting on it forever.
+
+on:
+  pull_request:
+    types: [opened, ready_for_review, synchronize]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+
+concurrency:
+  group: claude-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  MAX_ROUNDS: 3
+
+jobs:
+  review:
+    # After you start a review, only Claude's own pushes (its fixes) start new
+    # rounds, so your pushes to a PR don't trigger reviews.
+    if: >-
+      github.event.pull_request.draft == false && (
+        (github.event.action != 'synchronize' && !endsWith(github.actor, '[bot]'))
+        || (github.event.action == 'synchronize' && github.actor == 'claude[bot]')
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      id-token: write   # required for the action's default GitHub App authentication
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Work out the round and the linked issue
+        id: ctx
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          # Count earlier summaries by their marker, whoever posted them.
+          done=$(gh api --paginate "repos/${{ github.repository }}/issues/$PR/comments" \
+            --jq '.[] | select(.body | contains("<!-- claude-review round")) | .id' | wc -l)
+          round=$((done + 1))
+          issues=$(gh pr view "$PR" --json closingIssuesReferences \
+            --jq '[.closingIssuesReferences[].number | "#\(.)"] | join(", ")')
+          # Ask for fixes only on Claude's own PRs, and never in the last round.
+          final=false
+          if [ "$round" -ge "$MAX_ROUNDS" ] || [ "$PR_AUTHOR" != "claude[bot]" ]; then
+            final=true
+          fi
+          {
+            echo "round=$round"
+            echo "issues=${issues:-none linked}"
+            echo "final=$final"
+          } >> "$GITHUB_OUTPUT"
+          echo "Round $round of $MAX_ROUNDS; closes ${issues:-nothing}; final=$final"
+
+      # Pitt's managed settings require Claude Code's Bash sandbox to start,
+      # which needs bubblewrap and socat on Linux. Keep in sync with claude.yml.
+      - name: Install Claude Code sandbox dependencies
+        if: fromJSON(steps.ctx.outputs.round) <= fromJSON(env.MAX_ROUNDS)
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap socat
+
+      - name: Review
+        if: fromJSON(steps.ctx.outputs.round) <= fromJSON(env.MAX_ROUNDS)
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Claude's fix pushes start later rounds, so its bot must be allowed.
+          # Name it explicitly; '*' would let any GitHub App trigger this.
+          allowed_bots: "claude[bot]"
+          prompt: |
+            Review pull request #${{ github.event.pull_request.number }} in ${{ github.repository }}. This is automated review round ${{ steps.ctx.outputs.round }} of ${{ env.MAX_ROUNDS }}. The PR closes: ${{ steps.ctx.outputs.issues }}.
+
+            Read first:
+            - The PR and its diff: `gh pr view`, `gh pr diff`. Check CI with `gh pr checks`; if checks are still running, say so rather than waiting.
+            - The linked issue, with `gh issue view`. Its Goal, Decisions, Out of scope, and Verification sections are the spec. If no issue is linked, review against the PR description and say so.
+            - AGENTS.md, and every ADR in docs/adr/ that the issue or the changed code refers to.
+            - Earlier review rounds and the replies to them: `gh pr view --comments`.
+            Read the surrounding code whenever a change's correctness depends on code outside the diff. Don't run tests; CI does.
+
+            Report only these kinds of problems:
+            - Requirement: a Decision not implemented as written, or a test the Verification section asks for that is missing or doesn't test that behavior.
+            - Scope: anything listed under Out of scope, or changes unrelated to the issue.
+            - Correctness: a bug in the changed lines, including races, timing, units, and error handling.
+            - Safety: a change to force limits, heartbeats, safety fields, or hardware access, or anything else AGENTS.md's Safety section covers.
+            - AGENTS.md: a rule the change breaks. Quote the rule.
+            Style, naming, and refactoring ideas are never blocking; list at most three as optional. Don't re-raise an earlier round's item that the code now fixes or that a reply answered convincingly; list it as resolved instead.
+
+            Comment on each blocking problem that maps to specific lines with mcp__github_inline_comment__create_inline_comment. Then post exactly one summary comment with `gh pr comment`, in this form:
+
+            <!-- claude-review round ${{ steps.ctx.outputs.round }} -->
+            ### Claude review, round ${{ steps.ctx.outputs.round }} of ${{ env.MAX_ROUNDS }}: <Changes requested, or Ready for human review>
+
+            **Blocking:** a numbered list, each with file:line and the Decision, rule, or bug behind it; or "None."
+            **Resolved since the last round:** omit in round 1.
+            **Optional:** at most three.
+
+            ${{ steps.ctx.outputs.final == 'true' && 'Never include the fix request in this review. End the summary with the handoff line.' || 'If there are blocking problems, end the summary with the fix request. If there are none, end it with the handoff line.' }}
+
+            The fix request is exactly these two lines:
+            <!-- claude-review:fix-request -->
+            @claude Fix the blocking problems in this review, and nothing else. Run the checks in AGENTS.md, then commit all the fixes in one commit. If you disagree with an item, leave that code unchanged and explain why in your progress comment.
+
+            The handoff line is: @${{ github.repository_owner }} ready for your review.
+          claude_args: >-
+            --model opus
+            --allowedTools "Read,Grep,Glob,Bash(gh pr view *),Bash(gh pr diff *),Bash(gh pr checks *),Bash(gh pr comment *),Bash(gh issue view *),mcp__github_inline_comment__create_inline_comment"
+          # These gh calls need GitHub's network, which the sandbox refuses in an
+          # unattended run, so they run outside it. Passed here so it lands in
+          # user-level settings, which Pitt's policy honors.
+          settings: |
+            {
+              "sandbox": {
+                "excludedCommands": [
+                  "gh pr view *",
+                  "gh pr diff *",
+                  "gh pr checks *",
+                  "gh pr comment *",
+                  "gh issue view *"
+                ]
+              }
+            }

@@ -143,7 +143,7 @@ class TestDefaults:
         )
         assert config.haptic.dhd is None
         assert config.recording.data_logging_enabled is True
-        assert config.sync.sync_pulse_rate_hz == 1.0
+        assert config.sync.camera_trigger_rate_hz == 60
         assert config.zmq.transport == "ipc"
 
     def test_subject_species_default(self) -> None:

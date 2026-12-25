@@ -13,7 +13,6 @@ display:
 
 sync:
   backend: "mock"
-  sync_pulse_rate_hz: 1.0
 
 zmq:
   event_pub_address: "ipc:///tmp/hapticore_events"

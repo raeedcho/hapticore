@@ -230,6 +230,10 @@ class SyncProcess(multiprocessing.Process):
         elif action == "stop_sync":
             self._write_command(client, publisher, protocol.format_stop_sync())
         elif action == "start_camera_trigger":
+            self._write_command(
+                client, publisher,
+                protocol.format_set_camera_rate(self._sync_config.camera_trigger_rate_hz),
+            )
             self._write_command(client, publisher, protocol.format_start_camera_trigger())
         elif action == "stop_camera_trigger":
             self._write_command(client, publisher, protocol.format_stop_camera_trigger())

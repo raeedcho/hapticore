@@ -45,10 +45,11 @@ recording:
     auto_stop_time_s: 7200
     trellis_data_dir: "/data"
     event_code_byte: high  # D-sub cable lands on Scout inputs D9-D16 (ADR-020)
+    sma_inputs:
+      sync: 1  # the only Scout input wired for sessions today
 
 sync:
   backend: "teensy"  # one of: mock | teensy
-  sync_pulse_rate_hz: 1.0
   teensy:
     port: "/dev/ttyACM0"
     baud: 115200

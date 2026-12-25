@@ -88,8 +88,6 @@ jobs:
         id: review
         if: fromJSON(steps.ctx.outputs.round) <= fromJSON(env.MAX_ROUNDS)
         uses: anthropics/claude-code-action@v1
-        env:
-          GH_NO_UPDATE_NOTIFIER: "1"   # gh's update check writes outside the sandbox
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # Claude's fix pushes start later rounds, so its bot must be allowed.
@@ -166,7 +164,7 @@ jobs:
           fi
           if [ -f "$EXEC_FILE" ]; then
             denials=$(python3 - "$EXEC_FILE" 2>/dev/null <<'PY' || true
-          import json, sys
+          import json, re, sys
           text = open(sys.argv[1]).read()
           try:
               data = json.loads(text)
@@ -183,7 +181,16 @@ jobs:
                       yield from results(v)
           for r in results(data):
               for d in r.get("permission_denials") or []:
-                  print(f"{d.get('tool_name')}: {json.dumps(d.get('tool_input'))[:300]}")
+                  # Name the tool, and for a shell command only its first words with
+                  # any VAR=value prefixes dropped. The logs are public; full inputs
+                  # could carry secrets or bodies.
+                  name = d.get("tool_name")
+                  cmd = (d.get("tool_input") or {}).get("command") if name == "Bash" else None
+                  if cmd:
+                      words = [w for w in str(cmd).split() if not re.match(r"^[A-Za-z_]\w*=", w)]
+                      print(f"Bash: {' '.join(words[:3])} ...")
+                  else:
+                      print(name)
           PY
             )
             if [ -n "$denials" ]; then

@@ -43,7 +43,7 @@ Hapticore is a three-tier system for primate neurophysiology experiments involvi
 │  RippleProcess           SpikeGLXProcess      DataLoggerProcess│
 │  - xipppy API            - SpikeGLX SDK       - ZMQ SUB       │
 │  - Start/stop recording  - Start/stop run     - Events TSV     │
-│  - NEV/NS* files         - Binary files       - Haptic binary  │
+│  - NEV/NS* files         - Binary files       - Haptic msgpack │
 │                                                               │
 │  Camera recording                                             │
 │  - separate repository                                        │
@@ -232,8 +232,7 @@ Offline alignment extracts sync edges from each system (emitted by the Teensy sy
     │   ├── *_params.tsv                # applied parameter changes (timestamp, first trial using the new value, param, old/new value as JSON)
     │   ├── *_display.tsv               # one row per changed display frame (flip time, sequence, command time, photodiode state, changes as JSON)
     │   ├── *_teensy_commands.tsv       # one row per line written to the Teensy (time, sequence, command); header only with mock sync
-    │   ├── *_haptic.bin                # high-rate haptic state (float64)
-    │   └── *_haptic.json               # haptic binary sidecar (columns, dtype, sample count)
+    │   └── *_haptic.msgpack            # every HapticState as published (msgpack maps)
     ├── neural/
     │   ├── ripple/                     # Trellis NEV/NS* files (created when Ripple is configured)
     │   └── spikeglx/                   # SpikeGLX binary files (planned)
@@ -242,7 +241,7 @@ Offline alignment extracts sync edges from each system (emitted by the Teensy sy
 
 `save_dir` must be a local disk: the main process writes `logs/main.log` synchronously on the Control Center's tick thread. Files record `hapticore.*` loggers at DEBUG and all other loggers at WARNING; the console shows INFO and above. Each line carries the UTC time, the process's `time.monotonic()` value, level, process name, logger name, and message. Each file has a single writer (the per-segment `DataLoggerProcess` instances run one after another and append to `data_logger.log`). Logs are not rotated. Output that bypasses Python logging (PsychoPy, Qt, OpenGL drivers, xipppy, the C++ server) is not captured.
 
-**After a crash.** In every case, each process's log keeps every line written before the crash, a segment keeps each TSV row written before the crash (rows are line-buffered), and `haptic.bin` minus at most its last buffer. If the main process died, its child processes notice within about a second and shut down through their normal paths, so the logger's files are closed and its sidecar is written; neither `segment_receipt.json` nor `session_receipt.json` is written. If the logger died, there is no sidecar, and `segment_receipt.json` records `data_logger_complete: false`.
+**After a crash.** In every case, each process's log keeps every line written before the crash, a segment keeps each TSV row written before the crash (rows are line-buffered), and `haptic.msgpack` minus at most its last buffer (the last map may be truncated; a reader stops at the last complete one). If the main process died, its child processes notice within about a second and shut down through their normal paths, so the logger's files are closed; neither `segment_receipt.json` nor `session_receipt.json` is written. If the logger died, `segment_receipt.json` records `data_logger_complete: false`.
 
 ## Message schemas
 

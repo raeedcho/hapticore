@@ -2,8 +2,7 @@
 
 Tests cover:
 - _format_event: exact TSV output for StateTransition, TrialEvent, unknown types.
-- _write_haptic_sample: binary round-trip, column order, multi-sample.
-- _write_haptic_sidecar: JSON content verification.
+- Haptic logging: raw msgpack payloads round-trip, no .bin/.json files.
 - _open_files / _close_files: TSV header, file readability.
 - DataLoggerProcess construction and shutdown.
 - SessionManager integration with DataLoggerProcess.
@@ -13,12 +12,11 @@ Tests cover:
 from __future__ import annotations
 
 import json
-from io import BytesIO
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
-import numpy as np
+import msgpack
 import pytest
 
 from hapticore.core.config import (
@@ -114,118 +112,6 @@ class TestFormatEvent:
 
 
 # ---------------------------------------------------------------------------
-# TestWriteHapticSample
-# ---------------------------------------------------------------------------
-
-
-class TestWriteHapticSample:
-    def _make_msg(
-        self,
-        timestamp: float = 1.0,
-        position: list[float] | None = None,
-        velocity: list[float] | None = None,
-        force: list[float] | None = None,
-    ) -> dict[str, Any]:
-        return {
-            "__msg_type__": "HapticState",
-            "timestamp": timestamp,
-            "sequence": 0,
-            "position": position or [0.1, 0.2, 0.3],
-            "velocity": velocity or [0.4, 0.5, 0.6],
-            "force": force or [0.7, 0.8, 0.9],
-            "active_field": "null",
-            "field_state": {},
-        }
-
-    def test_writes_80_bytes(self) -> None:
-        buf = BytesIO()
-        DataLoggerProcess._write_haptic_sample(buf, self._make_msg())
-        assert buf.tell() == 80  # 10 float64 × 8 bytes
-
-    def test_column_order(self) -> None:
-        buf = BytesIO()
-        msg = self._make_msg(
-            timestamp=1.5,
-            position=[0.01, 0.02, 0.03],
-            velocity=[0.04, 0.05, 0.06],
-            force=[1.0, 2.0, 3.0],
-        )
-        DataLoggerProcess._write_haptic_sample(buf, msg)
-        buf.seek(0)
-        row = np.frombuffer(buf.read(), dtype="<f8")  # explicit little-endian
-        assert row.shape == (10,)
-        assert row[0] == pytest.approx(1.5)     # timestamp
-        assert row[1] == pytest.approx(0.01)    # position_x
-        assert row[2] == pytest.approx(0.02)    # position_y
-        assert row[3] == pytest.approx(0.03)    # position_z
-        assert row[4] == pytest.approx(0.04)    # velocity_x
-        assert row[5] == pytest.approx(0.05)    # velocity_y
-        assert row[6] == pytest.approx(0.06)    # velocity_z
-        assert row[7] == pytest.approx(1.0)     # force_x
-        assert row[8] == pytest.approx(2.0)     # force_y
-        assert row[9] == pytest.approx(3.0)     # force_z
-
-    def test_multiple_samples_concatenate(self) -> None:
-        buf = BytesIO()
-        for i in range(3):
-            DataLoggerProcess._write_haptic_sample(
-                buf,
-                self._make_msg(
-                    timestamp=float(i),
-                    position=[float(i), 0.0, 0.0],
-                    velocity=[0.0, 0.0, 0.0],
-                    force=[0.0, 0.0, 0.0],
-                ),
-            )
-        assert buf.tell() == 240  # 3 samples × 80 bytes
-        buf.seek(0)
-        data = np.frombuffer(buf.read(), dtype="<f8").reshape(-1, 10)
-        assert data.shape == (3, 10)
-        for i in range(3):
-            assert data[i, 0] == pytest.approx(float(i))  # timestamp
-            assert data[i, 1] == pytest.approx(float(i))  # position_x
-
-
-# ---------------------------------------------------------------------------
-# TestWriteHapticSidecar
-# ---------------------------------------------------------------------------
-
-
-class TestWriteHapticSidecar:
-    def test_sidecar_content(self, tmp_path: Path) -> None:
-        sidecar_path = tmp_path / "test_haptic.json"
-        DataLoggerProcess._write_haptic_sidecar(sidecar_path, sample_count=42)
-        data = json.loads(sidecar_path.read_text())
-
-        assert data["dtype"] == "float64"
-        assert data["byte_order"] == "little"
-        assert data["n_columns"] == 10
-        assert data["n_samples"] == 42
-        assert data["bytes_per_sample"] == 80
-        assert isinstance(data["columns"], list)
-        assert len(data["columns"]) == 10
-        assert data["columns"][0] == "timestamp_s"
-
-    def test_sidecar_column_names(self, tmp_path: Path) -> None:
-        sidecar_path = tmp_path / "test_haptic.json"
-        DataLoggerProcess._write_haptic_sidecar(sidecar_path, sample_count=0)
-        data = json.loads(sidecar_path.read_text())
-        expected_columns = [
-            "timestamp_s",
-            "position_x", "position_y", "position_z",
-            "velocity_x", "velocity_y", "velocity_z",
-            "force_x", "force_y", "force_z",
-        ]
-        assert data["columns"] == expected_columns
-
-    def test_sidecar_ends_with_newline(self, tmp_path: Path) -> None:
-        sidecar_path = tmp_path / "test_haptic.json"
-        DataLoggerProcess._write_haptic_sidecar(sidecar_path, sample_count=5)
-        content = sidecar_path.read_text()
-        assert content.endswith("\n")
-
-
-# ---------------------------------------------------------------------------
 # TestOpenCloseFiles
 # ---------------------------------------------------------------------------
 
@@ -233,9 +119,9 @@ class TestWriteHapticSidecar:
 class TestOpenCloseFiles:
     def test_open_writes_tsv_header(self, tmp_path: Path) -> None:
         events_path = tmp_path / "events.tsv"
-        haptic_bin_path = tmp_path / "haptic.bin"
+        haptic_path = tmp_path / "haptic.msgpack"
         events_file, haptic_file = DataLoggerProcess._open_files(
-            events_path, haptic_bin_path,
+            events_path, haptic_path,
         )
         try:
             events_file.flush()
@@ -244,31 +130,30 @@ class TestOpenCloseFiles:
         finally:
             DataLoggerProcess._close_files(events_file, haptic_file)
 
-    def test_open_creates_binary_file(self, tmp_path: Path) -> None:
+    def test_open_creates_haptic_file(self, tmp_path: Path) -> None:
         events_path = tmp_path / "events.tsv"
-        haptic_bin_path = tmp_path / "haptic.bin"
+        haptic_path = tmp_path / "haptic.msgpack"
         events_file, haptic_file = DataLoggerProcess._open_files(
-            events_path, haptic_bin_path,
+            events_path, haptic_path,
         )
         DataLoggerProcess._close_files(events_file, haptic_file)
-        assert haptic_bin_path.exists()
+        assert haptic_path.exists()
         assert events_path.exists()
 
     def test_close_flushes_and_files_readable(self, tmp_path: Path) -> None:
         events_path = tmp_path / "events.tsv"
-        haptic_bin_path = tmp_path / "haptic.bin"
+        haptic_path = tmp_path / "haptic.msgpack"
         events_file, haptic_file = DataLoggerProcess._open_files(
-            events_path, haptic_bin_path,
+            events_path, haptic_path,
         )
         events_file.write("1.0\t1\tstate\thold\t3\n")
-        haptic_file.write(b"\x00" * 80)
+        haptic_file.write(b"\x80")  # an empty msgpack map
         DataLoggerProcess._close_files(events_file, haptic_file)
 
         # Files should be readable after close
         text = events_path.read_text()
         assert "hold" in text
-        binary = haptic_bin_path.read_bytes()
-        assert len(binary) == 80
+        assert haptic_path.read_bytes() == b"\x80"
 
     def test_close_handles_none_files(self) -> None:
         # Should not raise
@@ -961,7 +846,6 @@ class TestDataLoggerRouting:
         behavior = tmp_path / "behavior"
         events_path = behavior / "s_events.tsv"
         params_path = behavior / "s_params.tsv"
-        sidecar_path = behavior / "s_haptic.json"
 
         def wait_for(cond: Any, what: str, republish: Any = None) -> None:
             deadline = time.monotonic() + 15.0
@@ -1001,11 +885,12 @@ class TestDataLoggerRouting:
 
             # The subscription is known to be live, and a single PUB socket
             # preserves order, so both rows are processed before the stop.
-            # The sidecar is written after the files are closed.
             pub.publish(TOPIC_EVENT, serialize(transition))
             pub.publish(TOPIC_EVENT, serialize(update))
             pub.publish(TOPIC_SESSION, msg("stop_recording"))
-            wait_for(sidecar_path.exists, "haptic sidecar")
+            # The logger exits its loop right after closing its files.
+            proc.join(15.0)
+            assert not proc.is_alive()
         finally:
             proc.request_shutdown()
             proc.join(5.0)
@@ -1035,7 +920,7 @@ class TestLineBufferedOpeners:
     @pytest.mark.parametrize(
         ("opener", "suffix", "row"),
         [
-            (lambda p: DataLoggerProcess._open_files(p, p.with_suffix(".bin"))[0],
+            (lambda p: DataLoggerProcess._open_files(p, p.with_suffix(".msgpack"))[0],
              "events.tsv", "1.0\t1\tstate\treach\t5\n"),
             (DataLoggerProcess._open_trials_file, "trials.tsv", "1.0\t1\t0\tsuccess\t{}\t{}\t{}\n"),
             (DataLoggerProcess._open_params_file, "params.tsv", "1.0\t1\tp\t1\t2\n"),
@@ -1191,7 +1076,7 @@ class TestLoggerStartup:
             }
             for name, header in headers.items():
                 assert (behavior / name).read_text() == header
-            assert (behavior / "s_haptic.bin").exists()
+            assert (behavior / "s_haptic.msgpack").read_bytes() == b""
         finally:
             proc.request_shutdown()
             proc.join(5.0)
@@ -1273,7 +1158,7 @@ class TestLoggerCrashSafety:
 
 
 def _orphan_helper(
-    tmp_path: Path, event_addr: str, state_addr: str, q: Any,
+    tmp_path: Path, event_addr: str, state_addr: str, log_dir: Path, q: Any,
 ) -> None:
     """Run in a non-daemonic process: start a logger and report its pid."""
     import multiprocessing
@@ -1285,6 +1170,7 @@ def _orphan_helper(
         tmp_path, "s",
         ZMQConfig(event_pub_address=event_addr, haptic_state_address=state_addr),
         ready_event=ready,
+        log_dir=log_dir,
     )
     proc.start()
     ready.wait(10.0)
@@ -1294,8 +1180,23 @@ def _orphan_helper(
     time.sleep(60)
 
 
+def _pid_alive(pid: int) -> bool:
+    import os
+
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    # A killed-but-unreaped process still answers signal 0.
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except OSError:
+        return True
+
+
 class TestOrphanedLogger:
-    def test_orphaned_logger_writes_sidecar(self, tmp_path: Path) -> None:
+    def test_orphaned_logger_exits(self, tmp_path: Path) -> None:
         import multiprocessing
         import os
         import signal
@@ -1305,13 +1206,15 @@ class TestOrphanedLogger:
         if not hasattr(signal, "SIGKILL"):
             pytest.skip("SIGKILL unavailable")
         (tmp_path / "behavior").mkdir()
-        sidecar = tmp_path / "behavior" / "s_haptic.json"
+        log_dir = tmp_path / "logs"
+        log_dir.mkdir()
         mp = multiprocessing.get_context("spawn")
         q = mp.Queue()
         helper = mp.Process(
             target=_orphan_helper,
             args=(
-                tmp_path, make_ipc_address("orph_evt"), make_ipc_address("orph_state"), q,
+                tmp_path, make_ipc_address("orph_evt"), make_ipc_address("orph_state"),
+                log_dir, q,
             ),
             daemon=False,
         )
@@ -1322,7 +1225,19 @@ class TestOrphanedLogger:
             assert helper.pid is not None
             os.kill(helper.pid, signal.SIGKILL)  # skips helper's atexit
             helper.join(5.0)
-            _wait_for(sidecar.exists, "sidecar from orphaned logger", timeout=20.0)
+            _wait_for(
+                lambda: not _pid_alive(logger_pid), "orphaned logger to exit", timeout=20.0,
+            )
+            # Exiting alone proves nothing (a crash exits too); the warning is
+            # written only when run()'s finally block ran after the watchdog
+            # set the shutdown flag.
+            log_file = log_dir / "data_logger.log"
+            _wait_for(
+                lambda: log_file.exists()
+                and "shut down without a stop message" in log_file.read_text(),
+                "normal-path shutdown warning",
+                timeout=20.0,
+            )
         finally:
             if helper.is_alive():
                 helper.kill()
@@ -1403,7 +1318,11 @@ class TestStopRecordingWaitsForLogger:
                 mgr.stop_recording()
                 assert spy.call_count >= 1
                 assert not proc.is_alive()
-        assert next((seg_dir / "behavior").glob("*_haptic.json")).exists()
+                session_dir = mgr.session_dir
+        assert session_dir is not None
+        log = (session_dir / "logs" / "data_logger.log").read_text()
+        assert "shut down without a stop message" in log
+        assert "recording stopped" not in log
 
     def test_immediate_stop_after_start_is_not_dropped(self, tmp_path: Path) -> None:
         from hapticore.session import SessionManager
@@ -1863,3 +1782,153 @@ class TestLoggerSyncStream:
             self._finish(proc, ctx, event_pub, sync_pub)
         text = (tmp_path / "behavior" / "s_teensy_commands.tsv").read_text()
         assert text == "timestamp_s\tsequence\tcommand\n"
+
+
+# ---------------------------------------------------------------------------
+# Haptic state as raw msgpack
+# ---------------------------------------------------------------------------
+
+
+def _haptic_state(sequence: int, field_state: dict[str, Any]) -> Any:
+    from hapticore.core.messages import HapticState
+
+    return HapticState(
+        timestamp=1.0 + 0.005 * sequence,
+        sequence=sequence,
+        position=[0.01 * sequence, 0.0, 0.0],
+        velocity=[0.0, 0.1, 0.0],
+        force=[0.0, 0.0, 0.5],
+        active_field="composite",
+        field_state=field_state,
+    )
+
+
+def _read_haptic(path: Path) -> list[dict[str, Any]]:
+    """Unpack every complete map; stop at a truncated tail."""
+    unpacker = msgpack.Unpacker(raw=False)
+    unpacker.feed(path.read_bytes())
+    return list(unpacker)
+
+
+class TestHapticMsgpack:
+    # Writes larger than the file's buffer push earlier data through to
+    # disk, so a large sample makes everything before it visible without
+    # waiting for the logger to flush or close.
+    _FLUSHER = "x" * 32768
+
+    def test_payloads_round_trip_in_order(self, tmp_path: Path) -> None:
+        from hapticore.core.messages import (
+            TOPIC_SESSION,
+            TOPIC_STATE,
+            SessionControl,
+            serialize,
+        )
+        from hapticore.core.messaging import EventPublisher
+
+        (tmp_path / "behavior").mkdir()
+        proc, ready, ctx, pub, zmq_config = _make_real_logger(tmp_path, "hrt")
+        state_pub = EventPublisher(ctx, zmq_config.haptic_state_address)
+        haptic_path = tmp_path / "behavior" / "s_haptic.msgpack"
+        samples = [
+            _haptic_state(i, {
+                "children": [
+                    {"phi": 0.1 * i, "phi_dot": -0.2, "spilled": i == 2},
+                    {"stretch": [0.0, 0.01 * i, 0.0]},
+                ],
+                "bodies": [
+                    {"id": 1, "pos": [0.1, 0.2], "angle": 0.3 * i},
+                    {"id": 2, "pos": [0.4, 0.5], "angle": 0.0},
+                ][: 1 + i % 2],
+            })
+            for i in range(5)
+        ]
+        hello = serialize(_haptic_state(-1, {"pad": self._FLUSHER}))
+        done = serialize(_haptic_state(999, {"pad": self._FLUSHER}))
+
+        def logged_sequences() -> list[int]:
+            return [m["sequence"] for m in _read_haptic(haptic_path)]
+
+        try:
+            proc.start()
+            assert ready.wait(10.0)
+            # PUB/SUB drops pre-connection messages: republish until one lands.
+            _wait_for(
+                lambda: bool(logged_sequences()),
+                "haptic subscription",
+                lambda: state_pub.publish(TOPIC_STATE, hello),
+            )
+            for sample in samples:
+                state_pub.publish(TOPIC_STATE, serialize(sample))
+            state_pub.publish(TOPIC_STATE, done)
+            _wait_for(lambda: 999 in logged_sequences(), "all samples written")
+            pub.publish(
+                TOPIC_SESSION,
+                serialize(SessionControl(timestamp=0.0, action="stop_recording", params={})),
+            )
+            proc.join(15.0)
+            assert not proc.is_alive()
+        finally:
+            proc.request_shutdown()
+            proc.join(5.0)
+            if proc.is_alive():
+                proc.terminate()
+            state_pub.close()
+            pub.close()
+            ctx.term()
+
+        logged = [m for m in _read_haptic(haptic_path) if 0 <= m["sequence"] < 999]
+        expected = [msgpack.unpackb(serialize(s), raw=False) for s in samples]
+        assert logged == expected
+        assert logged[2]["field_state"]["children"][0]["spilled"] is True
+        assert logged[1]["field_state"]["bodies"] == samples[1].field_state["bodies"]
+        assert all(m["active_field"] == "composite" for m in logged)
+
+    def test_no_binary_or_sidecar_files(self, tmp_path: Path) -> None:
+        from hapticore.core.messages import TOPIC_SESSION, SessionControl, serialize
+
+        (tmp_path / "behavior").mkdir()
+        proc, ready, ctx, pub, _ = _make_real_logger(tmp_path, "nobin")
+        stop = serialize(SessionControl(timestamp=0.0, action="stop_recording", params={}))
+        try:
+            proc.start()
+            assert ready.wait(10.0)
+            _wait_for(
+                lambda: not proc.is_alive(),
+                "logger to stop",
+                lambda: pub.publish(TOPIC_SESSION, stop),
+            )
+        finally:
+            proc.request_shutdown()
+            proc.join(5.0)
+            if proc.is_alive():
+                proc.terminate()
+            pub.close()
+            ctx.term()
+        names = {p.name for p in (tmp_path / "behavior").iterdir()}
+        assert "s_haptic.msgpack" in names
+        assert not [n for n in names if "haptic" in n and n.endswith((".bin", ".json"))]
+
+    def test_empty_segment_leaves_empty_file(self, tmp_path: Path) -> None:
+        from hapticore.core.messages import TOPIC_SESSION, SessionControl, serialize
+
+        (tmp_path / "behavior").mkdir()
+        proc, ready, ctx, pub, _ = _make_real_logger(tmp_path, "empty")
+        stop = serialize(SessionControl(timestamp=0.0, action="stop_recording", params={}))
+        try:
+            proc.start()
+            assert ready.wait(10.0)
+            _wait_for(
+                lambda: not proc.is_alive(),
+                "logger to stop",
+                lambda: pub.publish(TOPIC_SESSION, stop),
+            )
+        finally:
+            proc.request_shutdown()
+            proc.join(5.0)
+            if proc.is_alive():
+                proc.terminate()
+            pub.close()
+            ctx.term()
+        haptic_path = tmp_path / "behavior" / "s_haptic.msgpack"
+        assert haptic_path.exists()
+        assert haptic_path.read_bytes() == b""

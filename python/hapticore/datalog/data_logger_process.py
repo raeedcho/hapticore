@@ -50,6 +50,10 @@ class DataLoggerProcess(multiprocessing.Process):
       appended to a teensy TSV file. SyncHeartbeat messages are never
       written; they only prove the subscription is live.
 
+    FieldCommand messages (``BaseTask.set_field()``) and AudioCue
+    messages (``AudioPlayer``) also arrive on the event bus and are
+    routed to the fields and audio TSV files.
+
     Also subscribes to event_pub_address / TOPIC_SESSION for the
     stop_recording command.
 
@@ -73,7 +77,7 @@ class DataLoggerProcess(multiprocessing.Process):
     no ``start_recording`` handling: a process started for one segment
     has nothing to start.
 
-    Flushing: the five TSV files are line-buffered, so each row reaches
+    Flushing: the seven TSV files are line-buffered, so each row reaches
     the OS as soon as it is written and a crash of a hapticore process
     loses no logged rows. ``haptic.msgpack`` stays block-buffered; a crash
     loses at most its last buffer (a few KB) and may leave a truncated
@@ -85,7 +89,10 @@ class DataLoggerProcess(multiprocessing.Process):
     through the normal shutdown path.
 
     File layout (under session_dir/behavior/):
-    - {session_id}_events.tsv: tab-separated behavioral events
+    - {session_id}_events.tsv: tab-separated state transitions and trial
+      events (timestamp_s, trial_number, msg_type, name, event_code,
+      trigger, data); ``trigger`` is set on state rows, ``data`` (compact
+      JSON) on event rows
     - {session_id}_trials.tsv: tab-separated trial log, including the
       parameter values each trial used
     - {session_id}_params.tsv: tab-separated log of applied parameter
@@ -97,6 +104,11 @@ class DataLoggerProcess(multiprocessing.Process):
     - {session_id}_teensy_commands.tsv: tab-separated log of every line
       ``SyncProcess`` wrote to the Teensy (timestamp_s, sequence,
       command); header only when the session has no ``SyncProcess``
+    - {session_id}_fields.tsv: tab-separated log of every force-field
+      command and its response (timestamp_s, trial_number, success,
+      no_reply, error, field as compact JSON)
+    - {session_id}_audio.tsv: tab-separated log of audio cues played
+      (timestamp_s, cue); header only with a mock audio backend
     - {session_id}_haptic.msgpack: every HapticState payload as published
       (timestamp, position, velocity, force, sequence, active_field,
       field_state), concatenated msgpack maps; read with
@@ -146,6 +158,8 @@ class DataLoggerProcess(multiprocessing.Process):
         params_path = behavior_dir / f"{self._session_id}_params.tsv"
         display_path = behavior_dir / f"{self._session_id}_display.tsv"
         teensy_path = behavior_dir / f"{self._session_id}_teensy_commands.tsv"
+        fields_path = behavior_dir / f"{self._session_id}_fields.tsv"
+        audio_path = behavior_dir / f"{self._session_id}_audio.tsv"
 
         # Open all files before signaling ready. On failure the process
         # exits without setting ready_event, so start_recording() raises.
@@ -156,17 +170,21 @@ class DataLoggerProcess(multiprocessing.Process):
         params_file: TextIO | None = None
         display_file: TextIO | None = None
         teensy_file: TextIO | None = None
+        fields_file: TextIO | None = None
+        audio_file: TextIO | None = None
         try:
             events_file, haptic_file = self._open_files(events_path, haptic_path)
             trials_file = self._open_trials_file(trials_path)
             params_file = self._open_params_file(params_path)
             display_file = self._open_display_file(display_path)
             teensy_file = self._open_teensy_file(teensy_path)
+            fields_file = self._open_fields_file(fields_path)
+            audio_file = self._open_audio_file(audio_path)
         except Exception:
             logger.exception("DataLogger: could not open behavior files")
             self._close_all(
                 events_file, haptic_file, trials_file, params_file, display_file,
-                teensy_file,
+                teensy_file, fields_file, audio_file,
             )
             raise
 
@@ -281,6 +299,7 @@ class DataLoggerProcess(multiprocessing.Process):
                             self._close_all(
                                 events_file, haptic_file,
                                 trials_file, params_file, display_file, teensy_file,
+                                fields_file, audio_file,
                             )
                             display_file = None
                             teensy_file = None
@@ -309,6 +328,14 @@ class DataLoggerProcess(multiprocessing.Process):
                                 line = self._format_param_update(msg)
                                 if line is not None:
                                     params_file.write(line)
+                            elif msg_type == "FieldCommand" and fields_file is not None:
+                                line = self._format_field_command(msg)
+                                if line is not None:
+                                    fields_file.write(line)
+                            elif msg_type == "AudioCue" and audio_file is not None:
+                                line = self._format_audio_cue(msg)
+                                if line is not None:
+                                    audio_file.write(line)
                             else:
                                 line = self._format_event(msg)
                                 if line is not None:
@@ -392,7 +419,7 @@ class DataLoggerProcess(multiprocessing.Process):
         finally:
             self._close_all(
                 events_file, haptic_file, trials_file, params_file, display_file,
-                teensy_file,
+                teensy_file, fields_file, audio_file,
             )
             if recording:
                 logger.warning(
@@ -415,7 +442,7 @@ class DataLoggerProcess(multiprocessing.Process):
         """
         events_file: TextIO = events_path.open("w", newline="", buffering=1)
         events_file.write(
-            "timestamp_s\ttrial_number\tmsg_type\tname\tevent_code\n"
+            "timestamp_s\ttrial_number\tmsg_type\tname\tevent_code\ttrigger\tdata\n"
         )
         haptic_file: BinaryIO = haptic_path.open("wb")
         return events_file, haptic_file
@@ -568,24 +595,88 @@ class DataLoggerProcess(multiprocessing.Process):
             return None
 
     @staticmethod
-    def _format_event(msg: dict[str, Any]) -> str | None:
+    def _one_line(text: str) -> str:
+        """Replace tabs and line breaks so a text value stays on one TSV row."""
+        return text.replace("\t", " ").replace("\r", " ").replace("\n", " ")
+
+    @staticmethod
+    def _open_fields_file(fields_path: Path) -> TextIO:
+        """Open the fields TSV file for writing.
+
+        Writes the TSV header line on open.
+        """
+        fields_file: TextIO = fields_path.open("w", newline="", buffering=1)
+        fields_file.write(
+            "timestamp_s\ttrial_number\tsuccess\tno_reply\terror\tfield\n"
+        )
+        return fields_file
+
+    @classmethod
+    def _format_field_command(cls, msg: dict[str, Any]) -> str | None:
+        """Format a FieldCommand message dict as a TSV line.
+
+        Returns None if required fields are missing.
+
+        Columns: timestamp_s, trial_number, success, no_reply, error
+        (empty when None), field (compact JSON).
+        """
+        try:
+            field = json.dumps(msg["field"], separators=_JSON_COMPACT_SEPARATORS)
+            error = msg.get("error")
+            error_text = "" if error is None else cls._one_line(str(error))
+            return (
+                f"{msg['timestamp']}\t{msg['trial_number']}\t"
+                f"{int(bool(msg['success']))}\t{int(bool(msg['no_reply']))}\t"
+                f"{error_text}\t{field}\n"
+            )
+        except (KeyError, TypeError):
+            return None
+
+    @staticmethod
+    def _open_audio_file(audio_path: Path) -> TextIO:
+        """Open the audio TSV file for writing.
+
+        Writes the TSV header line on open.
+        """
+        audio_file: TextIO = audio_path.open("w", newline="", buffering=1)
+        audio_file.write("timestamp_s\tcue\n")
+        return audio_file
+
+    @classmethod
+    def _format_audio_cue(cls, msg: dict[str, Any]) -> str | None:
+        """Format an AudioCue message dict as a TSV line.
+
+        Returns None if required fields are missing.
+        """
+        try:
+            return f"{msg['timestamp']}\t{cls._one_line(str(msg['name']))}\n"
+        except KeyError:
+            return None
+
+    @classmethod
+    def _format_event(cls, msg: dict[str, Any]) -> str | None:
         """Format a message dict as a TSV line.
 
         Returns None for unrecognized message types (silently skipped).
 
-        Columns: timestamp_s, trial_number, msg_type, name, event_code
-        - StateTransition: msg_type="state", name=new_state, event_code=<int>
-        - TrialEvent: msg_type="event", name=event_name, event_code=<int>
+        Columns: timestamp_s, trial_number, msg_type, name, event_code,
+        trigger, data
+        - StateTransition: msg_type="state", name=new_state,
+          event_code=<int>, trigger=<text>, data empty
+        - TrialEvent: msg_type="event", name=event_name, event_code=<int>,
+          trigger empty, data=compact JSON of ``TrialEvent.data``
         """
         msg_type = msg.get("__msg_type__")
         if msg_type == "StateTransition":
             return (
                 f"{msg['timestamp']}\t{msg['trial_number']}\t"
-                f"state\t{msg['new_state']}\t{msg['event_code']}\n"
+                f"state\t{msg['new_state']}\t{msg['event_code']}\t"
+                f"{cls._one_line(str(msg['trigger']))}\t\n"
             )
         if msg_type == "TrialEvent":
+            data = json.dumps(msg["data"], separators=_JSON_COMPACT_SEPARATORS)
             return (
                 f"{msg['timestamp']}\t{msg['trial_number']}\t"
-                f"event\t{msg['event_name']}\t{msg['event_code']}\n"
+                f"event\t{msg['event_name']}\t{msg['event_code']}\t\t{data}\n"
             )
         return None

@@ -159,6 +159,87 @@ def test_audio_player_portaudio_error_logged(tmp_path: Path, caplog: pytest.LogC
     assert any("PortAudio" in r.message for r in caplog.records)
 
 
+class _Pub:
+    def __init__(self) -> None:
+        self.sent: list[tuple[bytes, dict[str, object]]] = []
+
+    def publish(self, topic: bytes, payload: bytes) -> None:
+        import msgpack
+
+        self.sent.append((topic, msgpack.unpackb(payload, raw=False)))
+
+
+def _player_with_pub(tmp_path: Path) -> tuple[object, _Pub]:
+    import soundfile as sf
+    from hapticore.audio.player import AudioPlayer
+
+    wav = tmp_path / "tone.wav"
+    sf.write(wav, np.zeros(100, dtype=np.float32), 44100)
+    pub = _Pub()
+    return AudioPlayer(cues={"tone": wav}, publisher=pub), pub
+
+
+def test_audio_player_publishes_cue_after_play(tmp_path: Path) -> None:
+    import time
+    from unittest.mock import patch
+
+    from hapticore.core.messages import TOPIC_EVENT
+
+    player, pub = _player_with_pub(tmp_path)
+    with patch("hapticore.audio.player.sd.play"):
+        before = time.monotonic()
+        player.play_cue("tone")  # type: ignore[attr-defined]
+        after = time.monotonic()
+    ((topic, msg),) = pub.sent
+    assert topic == TOPIC_EVENT
+    assert msg["__msg_type__"] == "AudioCue"
+    assert msg["name"] == "tone"
+    assert before <= msg["timestamp"] <= after  # type: ignore[operator]
+
+
+def test_audio_player_publishes_nothing_for_unknown_cue(tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    player, pub = _player_with_pub(tmp_path)
+    with patch("hapticore.audio.player.sd.play") as mock_play:
+        player.play_cue("nope")  # type: ignore[attr-defined]
+    mock_play.assert_not_called()
+    assert pub.sent == []
+
+
+def test_audio_player_publishes_nothing_on_portaudio_error(tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    import sounddevice as sd_module
+
+    player, pub = _player_with_pub(tmp_path)
+    with patch("hapticore.audio.player.sd.play", side_effect=sd_module.PortAudioError(-9999)):
+        player.play_cue("tone")  # type: ignore[attr-defined]
+    assert pub.sent == []
+
+
+def test_factory_passes_publisher_to_player(tmp_path: Path) -> None:
+    import soundfile as sf
+    from unittest.mock import patch
+
+    wav = tmp_path / "tone.wav"
+    sf.write(wav, np.zeros(100, dtype=np.float32), 44100)
+    pub = _Pub()
+    cfg = AudioConfig(backend="sounddevice", cues={"tone": str(wav)})
+    with make_audio_interface(cfg, publisher=pub) as audio, patch(
+        "hapticore.audio.player.sd.play",
+    ):
+        audio.play_cue("tone")
+    assert [m["name"] for _t, m in pub.sent] == ["tone"]
+
+
+def test_mock_audio_publishes_nothing() -> None:
+    pub = _Pub()
+    with make_audio_interface(AudioConfig(backend="mock", cues={"a": "a.wav"}), publisher=pub) as audio:
+        audio.play_cue("a")
+    assert pub.sent == []
+
+
 def test_factory_unknown_backend() -> None:
     """make_audio_interface with an unknown backend raises ValueError."""
     # Bypass Pydantic validation by constructing config normally then patching

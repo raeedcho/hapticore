@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 from hapticore.audio.mock import MockAudio
 from hapticore.core.config import AudioConfig
@@ -17,7 +18,9 @@ __all__ = ["MockAudio", "make_audio_interface"]
 
 
 @contextmanager
-def make_audio_interface(cfg: AudioConfig) -> Iterator[AudioInterface]:
+def make_audio_interface(
+    cfg: AudioConfig, publisher: Any = None,
+) -> Iterator[AudioInterface]:
     """Construct an AudioInterface from a resolved AudioConfig.
 
     For ``backend="mock"``, yields a ``MockAudio`` with no system
@@ -27,6 +30,9 @@ def make_audio_interface(cfg: AudioConfig) -> Iterator[AudioInterface]:
 
     Args:
         cfg: Resolved ``AudioConfig``.
+        publisher: Optional ``EventPublisher``. The sounddevice backend
+            publishes an ``AudioCue`` through it after each successful
+            play. ``MockAudio`` publishes nothing.
 
     Raises:
         ValueError: If ``cfg.backend`` is not a supported value.
@@ -41,7 +47,7 @@ def make_audio_interface(cfg: AudioConfig) -> Iterator[AudioInterface]:
         from hapticore.audio.player import AudioPlayer
 
         cue_paths = {name: Path(p) for name, p in cfg.cues.items()}
-        yield AudioPlayer(cue_paths, device=cfg.device)
+        yield AudioPlayer(cue_paths, device=cfg.device, publisher=publisher)
         return
 
     raise ValueError(f"Unknown audio backend: {cfg.backend!r}")

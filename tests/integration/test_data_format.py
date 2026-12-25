@@ -6,7 +6,9 @@ committed snapshot ``tests/fixtures/data_format/v{DATA_FORMAT_VERSION}.json``.
 
 The snapshot catches structural changes only. A change of meaning that keeps
 the names (a column's units or clock) needs a bump too, and this test can't
-see it. The interior of ``config_snapshot`` is left out because config fields
+see it. The interior of ``config_snapshot`` is left out, except the
+``RippleRecordingConfig`` field names (``event_code_byte``, ``sma_inputs``
+and the like decide how a reader decodes a segment), because config fields
 change often; ``software.git_commit`` identifies the schema that wrote it.
 """
 
@@ -19,7 +21,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from hapticore.core.config import load_session_config
+from hapticore.core.config import RippleRecordingConfig, load_session_config
 from hapticore.core.messages import HapticState
 from hapticore.datalog import DATA_FORMAT_VERSION
 from hapticore.session import SessionManager
@@ -66,6 +68,13 @@ def _describe(session_dir: Path, session_id: str, segment: str) -> dict[str, Any
         "event_codes_entry_keys": sorted(segment_receipt["event_codes"][0]),
         "software_keys": sorted(segment_receipt["software"]),
         "clocks_keys": sorted(segment_receipt["clocks"]),
+        "timing_keys": sorted(segment_receipt["timing"]),
+        "recording_keys": sorted(segment_receipt["recording"]),
+        "session_receipt_segments_entry_keys": sorted(session_receipt["segments"][0]),
+        "session_receipt_segments_entry_timing_keys": sorted(
+            session_receipt["segments"][0]["timing"]
+        ),
+        "ripple_recording_config_fields": sorted(RippleRecordingConfig.model_fields),
         "haptic_msgpack_fields": [f.name for f in dataclasses.fields(HapticState)],
     }
 

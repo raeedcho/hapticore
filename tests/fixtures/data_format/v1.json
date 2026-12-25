@@ -18,6 +18,20 @@
     "active_field",
     "field_state"
   ],
+  "recording_keys": [
+    "data_logger_complete",
+    "data_logger_exit_code",
+    "data_logging_enabled",
+    "trellis_file_name_base"
+  ],
+  "ripple_recording_config_fields": [
+    "auto_stop_time_s",
+    "event_code_byte",
+    "operator_id",
+    "sma_inputs",
+    "trellis_data_dir",
+    "use_tcp"
+  ],
   "segment_dir_files": [
     "behavior/audio.tsv",
     "behavior/display.tsv",
@@ -71,10 +85,27 @@
     "timing",
     "trial_summary"
   ],
+  "session_receipt_segments_entry_keys": [
+    "active_params",
+    "label",
+    "path",
+    "timing",
+    "trial_range"
+  ],
+  "session_receipt_segments_entry_timing_keys": [
+    "duration_s",
+    "end_utc",
+    "start_utc"
+  ],
   "software_keys": [
     "git_commit",
     "git_dirty",
     "hapticore_version"
+  ],
+  "timing_keys": [
+    "duration_s",
+    "end_utc",
+    "start_utc"
   ],
   "tsv_headers": {
     "audio.tsv": [

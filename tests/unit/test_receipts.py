@@ -219,3 +219,13 @@ def test_failed_atomic_write_keeps_old_receipt_and_leaves_no_temp_file(
     assert _load(target) == {"complete": False}
     assert _no_temp_files(tmp_path)
     assert [p.name for p in tmp_path.iterdir()] == ["receipt.json"]
+
+
+def test_receipt_permissions_follow_the_umask(tmp_path: Path) -> None:
+    ordinary = tmp_path / "notes.tsv"
+    ordinary.write_text("x\n")
+    receipt = tmp_path / "receipt.json"
+    receipt_io.write_json_atomic(receipt, {"complete": True})
+    receipt_io.write_json_atomic(receipt, {"complete": True})  # replace path too
+
+    assert receipt.stat().st_mode & 0o777 == ordinary.stat().st_mode & 0o777

@@ -10,7 +10,6 @@ import datetime
 import json
 import os
 import subprocess
-import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -24,17 +23,20 @@ def write_json_atomic(path: Path, data: dict[str, Any]) -> None:
     """Write ``data`` as JSON to ``path`` so a crash never leaves a partial file.
 
     The JSON goes to a temporary file in the same directory, which then
-    replaces ``path`` with ``os.replace()``.
+    replaces ``path`` with ``os.replace()``. The temporary file is opened
+    with ``open()`` so the umask applies, as for every other file in the
+    session directory (``mkstemp`` would force mode 0600). Each receipt has
+    one writer, so a fixed temporary name is safe.
     """
-    fd, tmp_name = tempfile.mkstemp(
-        dir=path.parent, prefix=f".{path.name}.", suffix=".tmp",
-    )
+    tmp_path = path.with_name(f".{path.name}.tmp")
     try:
-        with os.fdopen(fd, "w") as f:
+        with open(tmp_path, "w") as f:
             json.dump(data, f, indent=2)
-        os.replace(tmp_name, path)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, path)
     except BaseException:
-        Path(tmp_name).unlink(missing_ok=True)
+        tmp_path.unlink(missing_ok=True)
         raise
 
 

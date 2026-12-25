@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import logging
+import time
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import sounddevice as sd
 import soundfile as sf
+
+from hapticore.core.messages import TOPIC_EVENT, AudioCue, serialize
 
 logger = logging.getLogger(__name__)
 
@@ -22,14 +26,20 @@ class AudioPlayer:
     If a cue is already playing when another ``play_cue()`` fires,
     ``sd.play()`` interrupts the previous sound. This is the desired
     behavior for short training cues.
+
+    When a ``publisher`` is given, an ``AudioCue`` is published on
+    ``TOPIC_EVENT`` after each successful ``sd.play()``. Unknown cues and
+    PortAudio errors publish nothing.
     """
 
     def __init__(
         self,
         cues: dict[str, Path],
         device: str | int | None = None,
+        publisher: Any = None,
     ) -> None:
         self._device = device
+        self._publisher = publisher
         self._buffers: dict[str, tuple[np.ndarray, int]] = {}
 
         for name, path in cues.items():
@@ -63,4 +73,10 @@ class AudioPlayer:
                 "PortAudio error playing cue %r — audio device may be unavailable",
                 name,
                 exc_info=True,
+            )
+            return
+        if self._publisher is not None:
+            self._publisher.publish(
+                TOPIC_EVENT,
+                serialize(AudioCue(timestamp=time.monotonic(), name=name)),
             )

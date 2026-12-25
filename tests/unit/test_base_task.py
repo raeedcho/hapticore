@@ -152,6 +152,105 @@ class TestBaseTask:
         task.cleanup()
 
 
+class _RecordingBus:
+    """Event bus that keeps the deserialized messages published on it."""
+
+    def __init__(self) -> None:
+        self.messages: list[dict[str, Any]] = []
+
+    def publish(self, topic: bytes, payload: bytes) -> None:
+        import msgpack
+
+        self.messages.append(msgpack.unpackb(payload, raw=False))
+
+
+class _RejectingHaptic:
+    """Haptic interface whose server rejects every command."""
+
+    def __init__(self, response: Any) -> None:
+        self._response = response
+
+    def send_command(self, cmd: Any) -> Any:
+        self._response.command_id = cmd.command_id
+        return self._response
+
+
+class TestFieldCommandLogging:
+    """set_field() publishes one FieldCommand per call (RC.4)."""
+
+    def _task(self, haptic: Any) -> tuple[SimpleTestTask, _RecordingBus]:
+        task = SimpleTestTask()
+        task.haptic = haptic
+        task.event_bus = _RecordingBus()
+        task.trial_number = 7
+        return task, task.event_bus
+
+    def test_one_command_per_call_with_spec_as_sent(self) -> None:
+        from hapticore.haptic.mock import MockHapticInterface
+
+        haptic = MockHapticInterface()
+        task, bus = self._task(haptic)
+        task.background_fields = [{"type": "channel", "params": {"axes": [1]}}]
+        task.set_field("spring_damper", {"stiffness": 200.0})
+        task.set_field("null", {})
+
+        sent = [c.params for c in haptic._command_log if c.method == "set_force_field"]
+        msgs = [m for m in bus.messages if m["__msg_type__"] == "FieldCommand"]
+        assert len(msgs) == 2
+        assert [m["field"] for m in msgs] == sent
+        assert msgs[0]["field"]["type"] == "composite"
+        assert msgs[0]["trial_number"] == 7
+        assert msgs[0]["success"] is True
+        assert msgs[0]["no_reply"] is False
+        assert msgs[0]["error"] is None
+
+    def test_rejection_is_recorded(self) -> None:
+        from hapticore.core.messages import CommandResponse
+
+        haptic = _RejectingHaptic(CommandResponse(
+            command_id="", success=False, result={}, error="stiffness too high",
+        ))
+        task, bus = self._task(haptic)
+        task.set_field("spring_damper", {"stiffness": 9999.0})
+
+        (msg,) = bus.messages
+        assert msg["success"] is False
+        assert msg["no_reply"] is False
+        assert msg["error"] == "stiffness too high"
+        assert msg["field"] == {"type": "spring_damper", "params": {"stiffness": 9999.0}}
+
+    def test_timeout_is_recorded(self) -> None:
+        from hapticore.core.messages import CommandResponse
+
+        haptic = _RejectingHaptic(CommandResponse(
+            command_id="", success=False, result={}, error="timeout", no_reply=True,
+        ))
+        task, bus = self._task(haptic)
+        task.set_field("null", {})
+
+        (msg,) = bus.messages
+        assert msg["success"] is False
+        assert msg["no_reply"] is True
+        assert msg["error"] == "timeout"
+
+    def test_timestamp_read_after_response_returns(self) -> None:
+        import time
+
+        from hapticore.core.messages import CommandResponse
+
+        stamps: list[float] = []
+
+        class Slow:
+            def send_command(self, cmd: Any) -> Any:
+                time.sleep(0.01)
+                stamps.append(time.monotonic())
+                return CommandResponse(command_id=cmd.command_id, success=True, result={})
+
+        task, bus = self._task(Slow())
+        task.set_field("null", {})
+        assert bus.messages[0]["timestamp"] >= stamps[0]
+
+
 class TestBackgroundFields:
     """Tests for BaseTask.background_fields and set_field."""
 
@@ -162,6 +261,8 @@ class TestBackgroundFields:
         task = SimpleTestTask()
         haptic = MockHapticInterface()
         task.haptic = haptic
+        task.event_bus = _RecordingBus()
+        task.trial_number = 0
         task.params = {"hold_time": 0.5, "timeout": 2.0}
         return task, haptic
 

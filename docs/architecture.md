@@ -227,10 +227,12 @@ Offline alignment extracts sync edges from each system (emitted by the Teensy sy
 └── {segment}/                          # seg-001, seg-002, … or a custom label
     ├── segment_receipt.json            # event codes, config snapshot, trial summary, and recording settings for this segment
     ├── behavior/
-    │   ├── *_events.tsv                # all state transitions and events
+    │   ├── *_events.tsv                # all state transitions and events (timestamp, trial, msg_type, name, event_code, trigger for states, data as JSON for events)
     │   ├── *_trials.tsv                # per-trial summary, including the parameter values each trial used
     │   ├── *_params.tsv                # applied parameter changes (timestamp, first trial using the new value, param, old/new value as JSON)
     │   ├── *_display.tsv               # one row per changed display frame (flip time, sequence, command time, photodiode state, changes as JSON)
+    │   ├── *_fields.tsv                # one row per force-field command and the server's response (time, trial, success, no_reply, error, field as JSON)
+    │   ├── *_audio.tsv                 # one row per audio cue played (time, cue); header only with mock audio
     │   ├── *_teensy_commands.tsv       # one row per line written to the Teensy (time, sequence, command); header only with mock sync
     │   └── *_haptic.msgpack            # every HapticState as published (msgpack maps)
     ├── neural/

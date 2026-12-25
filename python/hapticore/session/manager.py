@@ -329,7 +329,9 @@ class SessionManager:
             )
 
             self._audio = self._exit_stack.enter_context(
-                make_audio_interface(self._config.audio)
+                make_audio_interface(
+                    self._config.audio, publisher=self._publisher,
+                )
             )
 
             if self._config.recording.ripple is not None:

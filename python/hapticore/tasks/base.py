@@ -16,7 +16,13 @@ from abc import ABC
 from collections.abc import Callable
 from typing import Any, ClassVar
 
-from hapticore.core.messages import Command, CommandResponse
+from hapticore.core.messages import (
+    TOPIC_EVENT,
+    Command,
+    CommandResponse,
+    FieldCommand,
+    serialize,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -148,12 +154,7 @@ class BaseTask(ABC):
 
     def log_trial(self, outcome: str, **extra_data: Any) -> None:
         """Log a completed trial via the TrialManager and publish events."""
-        from hapticore.core.messages import (
-            TOPIC_EVENT,
-            TrialEvent,
-            TrialResult,
-            serialize,
-        )
+        from hapticore.core.messages import TrialEvent, TrialResult
 
         self.trial_manager.log_trial(outcome, **extra_data)
 
@@ -243,6 +244,14 @@ class BaseTask(ABC):
             method="set_force_field",
             params=params,
         ))
+        self.event_bus.publish(TOPIC_EVENT, serialize(FieldCommand(
+            timestamp=time.monotonic(),
+            trial_number=self.trial_number,
+            field=params,
+            success=response.success,
+            no_reply=response.no_reply,
+            error=response.error,
+        )))
         if not response.success:
             logger.error(
                 "set_force_field failed for field '%s': %s",

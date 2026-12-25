@@ -66,6 +66,7 @@ The environment is already set up: locally by the human, in Copilot's cloud by .
 - hapticore.* loggers write DEBUG to the session logs in every process, synchronously; never log per frame, per sample, or per tick.
 - Tasks declare `STATE_CODES`, and the controller sends a state's code on every entry. Never call `sync.send_event_code()` from a task (ADR-022).
 - Every write to the Teensy goes through `SyncProcess`'s logging write method, so each line lands in `teensy_commands.tsv`. Never call `client.write()` directly.
+- Every output to the subject is logged by the component that emits it, when it emits it, on the host clock.
 - Never `.wait()` on a `multiprocessing.Event` in a process that can exit on its own: a waiter that exits mid-wait makes every later `set()` from another process block forever. Poll `is_set()` and sleep on a `threading.Event` instead.
 
 ## Python tests

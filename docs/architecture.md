@@ -43,7 +43,7 @@ Hapticore is a three-tier system for primate neurophysiology experiments involvi
 │  RippleProcess           SpikeGLXProcess      DataLoggerProcess│
 │  - xipppy API            - SpikeGLX SDK       - ZMQ SUB       │
 │  - Start/stop recording  - Start/stop run     - Events TSV     │
-│  - NEV/NS* files         - Binary files       - Haptic binary  │
+│  - NEV/NS* files         - Binary files       - Haptic msgpack │
 │                                                               │
 │  Camera recording                                             │
 │  - separate repository                                        │

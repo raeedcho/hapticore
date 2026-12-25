@@ -1158,7 +1158,7 @@ class TestLoggerCrashSafety:
 
 
 def _orphan_helper(
-    tmp_path: Path, event_addr: str, state_addr: str, q: Any,
+    tmp_path: Path, event_addr: str, state_addr: str, log_dir: Path, q: Any,
 ) -> None:
     """Run in a non-daemonic process: start a logger and report its pid."""
     import multiprocessing
@@ -1170,6 +1170,7 @@ def _orphan_helper(
         tmp_path, "s",
         ZMQConfig(event_pub_address=event_addr, haptic_state_address=state_addr),
         ready_event=ready,
+        log_dir=log_dir,
     )
     proc.start()
     ready.wait(10.0)
@@ -1205,12 +1206,15 @@ class TestOrphanedLogger:
         if not hasattr(signal, "SIGKILL"):
             pytest.skip("SIGKILL unavailable")
         (tmp_path / "behavior").mkdir()
+        log_dir = tmp_path / "logs"
+        log_dir.mkdir()
         mp = multiprocessing.get_context("spawn")
         q = mp.Queue()
         helper = mp.Process(
             target=_orphan_helper,
             args=(
-                tmp_path, make_ipc_address("orph_evt"), make_ipc_address("orph_state"), q,
+                tmp_path, make_ipc_address("orph_evt"), make_ipc_address("orph_state"),
+                log_dir, q,
             ),
             daemon=False,
         )
@@ -1223,6 +1227,16 @@ class TestOrphanedLogger:
             helper.join(5.0)
             _wait_for(
                 lambda: not _pid_alive(logger_pid), "orphaned logger to exit", timeout=20.0,
+            )
+            # Exiting alone proves nothing (a crash exits too); the warning is
+            # written only when run()'s finally block ran after the watchdog
+            # set the shutdown flag.
+            log_file = log_dir / "data_logger.log"
+            _wait_for(
+                lambda: log_file.exists()
+                and "shut down without a stop message" in log_file.read_text(),
+                "normal-path shutdown warning",
+                timeout=20.0,
             )
         finally:
             if helper.is_alive():
@@ -1304,8 +1318,11 @@ class TestStopRecordingWaitsForLogger:
                 mgr.stop_recording()
                 assert spy.call_count >= 1
                 assert not proc.is_alive()
-        haptic = next((seg_dir / "behavior").glob("*_haptic.msgpack"))
-        assert haptic.read_bytes() == b""
+                session_dir = mgr.session_dir
+        assert session_dir is not None
+        log = (session_dir / "logs" / "data_logger.log").read_text()
+        assert "shut down without a stop message" in log
+        assert "recording stopped" not in log
 
     def test_immediate_stop_after_start_is_not_dropped(self, tmp_path: Path) -> None:
         from hapticore.session import SessionManager

@@ -394,6 +394,11 @@ class DataLoggerProcess(multiprocessing.Process):
                 events_file, haptic_file, trials_file, params_file, display_file,
                 teensy_file,
             )
+            if recording:
+                logger.warning(
+                    "DataLogger: shut down without a stop message "
+                    "(%d haptic samples)", haptic_sample_count,
+                )
             event_sub.close()
             state_sub.close()
             display_sub.close()

@@ -163,6 +163,23 @@ class TestSessionPanel:
         finally:
             panel.stop_session()
 
+    def test_tick_stop_reason_shown_as_error(
+        self, qapp: QApplication, minimal_config: ExperimentConfig
+    ) -> None:
+        panel = SessionPanel()
+        statuses = _capture(panel)
+        try:
+            panel.start_session(minimal_config)
+            panel._on_start_trials()
+            controller = panel._controller
+            assert controller is not None
+            controller.tick = lambda: False  # type: ignore[method-assign]
+            controller.stop_reason = "Stopped trials: test reason"
+            panel._on_tick()
+            assert statuses[-1] == ("Stopped trials: test reason", True)
+        finally:
+            panel.stop_session()
+
     def test_stop_trials_enables_restart(
         self, qapp: QApplication, minimal_config: ExperimentConfig
     ) -> None:

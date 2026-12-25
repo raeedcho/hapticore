@@ -202,7 +202,8 @@ class HapticClient:
 
         Never raises on protocol-level errors (timeout, malformed response,
         socket errors). On timeout, returns ``CommandResponse(success=False,
-        error="... timed out ...")``.
+        error="... timed out ...", no_reply=True)``. Every response built
+        here rather than received from the server sets ``no_reply=True``.
 
         Before sending, any stale responses queued on the socket from prior
         timeouts are drained so they cannot be mistaken for this command's
@@ -234,7 +235,7 @@ class HapticClient:
                 break
             except zmq.ZMQError as exc:
                 return CommandResponse(
-                    command_id=command_id, success=False, result={},
+                    command_id=command_id, success=False, result={}, no_reply=True,
                     error=f"Socket error draining before '{cmd.method}': {exc}",
                 )
 
@@ -242,7 +243,7 @@ class HapticClient:
             sock.send_multipart([b"", payload])
         except zmq.ZMQError as exc:
             return CommandResponse(
-                command_id=command_id, success=False, result={},
+                command_id=command_id, success=False, result={}, no_reply=True,
                 error=f"Socket error sending '{cmd.method}': {exc}",
             )
 
@@ -251,7 +252,7 @@ class HapticClient:
             remaining_ms = int((deadline - time.monotonic()) * 1000)
             if remaining_ms <= 0:
                 return CommandResponse(
-                    command_id=command_id, success=False, result={},
+                    command_id=command_id, success=False, result={}, no_reply=True,
                     error=f"Command '{cmd.method}' timed out after {self._command_timeout_ms}ms",
                 )
 
@@ -261,6 +262,7 @@ class HapticClient:
                         command_id=command_id,
                         success=False,
                         result={},
+                        no_reply=True,
                         error=(
                             f"Command '{cmd.method}' timed out after"
                             f" {self._command_timeout_ms}ms"
@@ -271,7 +273,7 @@ class HapticClient:
                 continue
             except zmq.ZMQError as exc:
                 return CommandResponse(
-                    command_id=command_id, success=False, result={},
+                    command_id=command_id, success=False, result={}, no_reply=True,
                     error=f"Socket error receiving '{cmd.method}': {exc}",
                 )
 
@@ -301,7 +303,7 @@ class HapticClient:
             except Exception as exc:
                 logger.warning("Malformed response to '%s': %s", cmd.method, exc)
                 return CommandResponse(
-                    command_id=command_id, success=False, result={},
+                    command_id=command_id, success=False, result={}, no_reply=True,
                     error=f"Malformed server response: {exc}",
                 )
 

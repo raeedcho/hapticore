@@ -205,7 +205,11 @@ class SessionPanel(QWidget):
             self._set_status("Error: tick failed (see log)", is_error=True)
             return
         if not still_running:
-            self._stop_trials("Complete")
+            stop_reason = self._controller.stop_reason
+            if stop_reason is not None:
+                self._stop_trials(stop_reason, is_error=True)
+            else:
+                self._stop_trials("Complete")
 
     def _on_stop_after_block(self) -> None:
         if self._controller is not None:
@@ -221,7 +225,7 @@ class SessionPanel(QWidget):
             self._stop_trial_btn.setEnabled(False)
             self._set_status("Stopping (after trial)…")
 
-    def _stop_trials(self, reason: str) -> None:
+    def _stop_trials(self, reason: str, *, is_error: bool = False) -> None:
         """Stop the tick timer and update UI. Session stays alive."""
         if self._tick_timer is not None:
             self._tick_timer.stop()
@@ -230,7 +234,7 @@ class SessionPanel(QWidget):
         self._stop_block_btn.setEnabled(False)
         self._stop_trial_btn.setEnabled(False)
         self._stop_session_btn.setEnabled(True)
-        self._set_status(reason)
+        self._set_status(reason, is_error=is_error)
         self.trials_stopped.emit()
 
     def stop_session(self) -> None:

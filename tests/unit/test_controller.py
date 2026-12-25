@@ -12,6 +12,8 @@ import zmq
 
 from hapticore.core.messages import (
     TOPIC_EVENT,
+    Command,
+    CommandResponse,
     ParamUpdate,
     StateTransition,
     deserialize,
@@ -1335,3 +1337,273 @@ class TestDistributionErrorMessage:
             "Parameter 'center_hold_duration': invalid distribution: uniform: Value error, "
             "low must be less than high (got low=0.7, high=0.3)"
         )
+
+
+# ---------------------------------------------------------------------------
+# Rejected force fields (ADR-024)
+# ---------------------------------------------------------------------------
+
+
+class RejectingHaptic(MockHapticInterface):
+    """Rejects set_force_field for chosen field types."""
+
+    def __init__(self, reject: set[str] | None = None, no_reply: bool = False) -> None:
+        super().__init__()
+        self.reject = reject if reject is not None else set()
+        self.no_reply = no_reply
+
+    def send_command(self, cmd: Command) -> CommandResponse:
+        super().send_command(cmd)
+        field_type = cmd.params.get("type")
+        if cmd.method == "set_force_field" and field_type in self.reject:
+            return CommandResponse(
+                command_id=cmd.command_id, success=False, result={},
+                error=f"bad {field_type}", no_reply=self.no_reply,
+            )
+        return CommandResponse(command_id=cmd.command_id, success=True, result={})
+
+
+class FieldTask(SimpleTestTask):
+    """Sets a field when a trial becomes active; records on_trial_end outcomes."""
+
+    FIELD = "cart_pendulum"
+    ends: list[str]
+
+    def on_trial_start(self, condition: dict[str, Any]) -> None:
+        super().on_trial_start(condition)
+        if not hasattr(self, "ends"):
+            self.ends = []
+
+    def on_trial_end(self, outcome: str) -> None:
+        self.ends.append(outcome)
+
+    def set_active_field(self) -> None:
+        self.set_field(self.FIELD, {})
+
+
+def _field_controller(
+    task: FieldTask, haptic: RejectingHaptic, num_trials: int = 10
+) -> tuple[TaskController, EventPublisher, zmq.Context]:
+    controller, _, _, pub, _, ctx = _make_controller(task, num_trials=num_trials)
+    controller.haptic = haptic
+    return controller, pub, ctx
+
+
+class TestRejectedField:
+    def test_rejection_mid_trial_aborts_and_starts_next(self) -> None:
+        task = FieldTask()
+        haptic = RejectingHaptic({"cart_pendulum"})
+        controller, pub, ctx = _field_controller(task, haptic)
+        try:
+            controller.setup()
+            task.haptic = haptic
+            assert controller.start_first_trial()
+            assert task.state == "active"
+            task.timer.set("time_expired", 100.0)
+            # Capture event transitions
+            sent: list[int] = []
+            controller.sync.send_event_code = sent.append  # type: ignore[method-assign]
+            task.set_active_field()
+            controller.tick()
+            log = controller.trial_manager.get_trial_log()
+            assert log[0]["outcome"] == "field_error"
+            assert log[0]["field"] == "cart_pendulum"
+            assert "bad cart_pendulum" in log[0]["error"]
+            assert task.ends == ["field_error"]
+            # _force_abort sent iti's code, then the next trial began (active).
+            assert sent[0] == SimpleTestTask.STATE_CODES["iti"]
+            assert task.state == "active"
+            assert task.trial_number == 1
+            assert task.timer.check() == []  # old timers were cancelled
+        finally:
+            controller.teardown()
+            pub.close()
+            ctx.term()
+
+    def test_force_abort_transition_carries_initial_state_code(self) -> None:
+        task = FieldTask()
+        haptic = RejectingHaptic({"cart_pendulum"})
+        controller, pub, ctx = _field_controller(task, haptic)
+        published: list[StateTransition] = []
+
+        def capture(topic: bytes, payload: bytes) -> None:
+            if msgpack.unpackb(payload, raw=False).get("__msg_type__") == "StateTransition":
+                published.append(deserialize(payload, StateTransition))
+
+        pub.publish = capture  # type: ignore[method-assign]
+        try:
+            controller.setup()
+            task.haptic = haptic
+            controller.start_first_trial()
+            task.set_active_field()
+            controller.tick()
+            aborts = [t for t in published if t.trigger == "_force_abort"]
+            assert len(aborts) == 1
+            assert aborts[0].new_state == "iti"
+            assert aborts[0].event_code == SimpleTestTask.STATE_CODES["iti"]
+        finally:
+            controller.teardown()
+            pub.close()
+            ctx.term()
+
+    def test_three_consecutive_rejected_trials_stop_trials(self) -> None:
+        task = FieldTask()
+        haptic = RejectingHaptic({"cart_pendulum"})
+        controller, pub, ctx = _field_controller(task, haptic)
+        try:
+            controller.setup()
+            task.haptic = haptic
+            controller.start_first_trial()
+            running = True
+            for _ in range(3):
+                assert running
+                task.set_active_field()
+                running = controller.tick()
+            assert not running
+            assert controller.stop_reason is not None
+            assert "3 trials in a row" in controller.stop_reason
+            assert "cart_pendulum" in controller.stop_reason
+            assert len(controller.trial_manager.get_trial_log()) == 3
+        finally:
+            controller.teardown()
+            pub.close()
+            ctx.term()
+
+    def test_clean_trial_resets_count(self) -> None:
+        task = FieldTask()
+        haptic = RejectingHaptic({"cart_pendulum"})
+        controller, pub, ctx = _field_controller(task, haptic)
+
+        def reject_trial() -> bool:
+            task.set_active_field()
+            return controller.tick()
+
+        def clean_trial() -> bool:
+            task.log_trial("success")
+            task.trigger("completed")
+            task.trigger("trial_end")
+            return controller.tick()
+
+        try:
+            controller.setup()
+            task.haptic = haptic
+            controller.start_first_trial()
+            results = [
+                reject_trial(), reject_trial(),
+                clean_trial(),
+                reject_trial(), reject_trial(),
+            ]
+            assert all(results)
+            assert controller.stop_reason is None
+            assert not controller.trial_manager.is_complete
+        finally:
+            controller.teardown()
+            pub.close()
+            ctx.term()
+
+    def test_no_reply_stops_trials_at_once(self) -> None:
+        task = FieldTask()
+        haptic = RejectingHaptic({"cart_pendulum"}, no_reply=True)
+        controller, pub, ctx = _field_controller(task, haptic)
+        try:
+            controller.setup()
+            task.haptic = haptic
+            controller.start_first_trial()
+            task.set_active_field()
+            assert controller.tick() is False
+            assert controller.trial_manager.get_trial_log()[0]["outcome"] == "field_error"
+            assert controller.stop_reason is not None
+            assert "didn't reply" in controller.stop_reason
+            assert task.state == "iti"
+        finally:
+            controller.teardown()
+            pub.close()
+            ctx.term()
+
+    def test_outcome_already_logged_is_not_overwritten(self) -> None:
+        task = FieldTask()
+        haptic = RejectingHaptic({"cart_pendulum"})
+        controller, pub, ctx = _field_controller(task, haptic)
+        try:
+            controller.setup()
+            task.haptic = haptic
+            controller.start_first_trial()
+            task.log_trial("success")
+            task.set_active_field()
+            controller.tick()
+            log = controller.trial_manager.get_trial_log()
+            assert log[0]["outcome"] == "success"
+            assert sum(1 for e in log if e["trial_number"] == 0) == 1
+            assert task.ends == ["success"]
+        finally:
+            controller.teardown()
+            pub.close()
+            ctx.term()
+
+    def test_rejection_between_trials_fires_no_abort(self) -> None:
+        task = FieldTask()
+        haptic = RejectingHaptic({"cart_pendulum"})
+        controller, pub, ctx = _field_controller(task, haptic)
+        triggers: list[str] = []
+        try:
+            controller.setup()
+            task.haptic = haptic
+            controller.start_first_trial()
+            # Back to the initial state without a trial_end transition.
+            task.log_trial("success")
+            task.trigger("completed")
+            task.trigger("trial_end")
+            controller._trial_ended = False
+            assert task.state == "iti"
+            orig = task.trigger
+            task.trigger = lambda name, *a, **k: (  # type: ignore[method-assign]
+                triggers.append(name), orig(name, *a, **k)
+            )[1]
+            task.set_active_field()
+            controller.tick()
+            assert "_force_abort" not in triggers
+            assert task.ends == []
+        finally:
+            controller.teardown()
+            pub.close()
+            ctx.term()
+
+    def test_rejection_during_setup_raises(self) -> None:
+        class SetupFieldTask(FieldTask):
+            def setup(self, *args: Any, **kwargs: Any) -> None:
+                super().setup(*args, **kwargs)
+                self.set_field("cart_pendulum", {})
+
+        task = SetupFieldTask()
+        haptic = RejectingHaptic({"cart_pendulum"})
+        controller, pub, ctx = _field_controller(task, haptic)
+        try:
+            with pytest.raises(RuntimeError, match="cart_pendulum.*bad cart_pendulum"):
+                controller.setup()
+        finally:
+            controller.teardown()
+            pub.close()
+            ctx.term()
+
+    def test_resume_after_escalation_stop(self) -> None:
+        task = FieldTask()
+        haptic = RejectingHaptic({"cart_pendulum"})
+        controller, pub, ctx = _field_controller(task, haptic)
+        try:
+            controller.setup()
+            task.haptic = haptic
+            controller.start_first_trial()
+            for _ in range(3):
+                task.set_active_field()
+                controller.tick()
+            assert controller.stop_reason is not None
+            controller.trial_manager.clear_stop_request()
+            controller._running = False
+            assert controller.start_first_trial()
+            assert controller.stop_reason is None
+            assert controller._field_error_streak == 0
+            assert controller.tick() is True
+        finally:
+            controller.teardown()
+            pub.close()
+            ctx.term()

@@ -175,6 +175,14 @@ class TrialManager:
         return self._sequence[self._trial_index]
 
     @property
+    def current_trial_logged(self) -> bool:
+        """True when the current trial has logged an outcome."""
+        return (
+            self._trial_index >= 0
+            and len(self._trial_log) > self._trial_index
+        )
+
+    @property
     def is_complete(self) -> bool:
         """True when the session is done and the current trial has been logged.
 
@@ -188,11 +196,7 @@ class TrialManager:
         Returns ``False`` for open-ended sessions (``num_blocks=None``) with no
         stop requested — those sessions require an explicit :meth:`request_stop`.
         """
-        # Current trial is "logged" when the trial_log is ahead of the index.
-        current_trial_logged = (
-            self._trial_index >= 0
-            and len(self._trial_log) > self._trial_index
-        )
+        current_trial_logged = self.current_trial_logged
 
         if self._stop_after_trial:
             return current_trial_logged

@@ -7,12 +7,6 @@ name: Claude Code
 # On an open PR, it pushes to that PR's branch, so put follow-ups on the PR: a
 # new @claude on the issue starts a fresh branch. The action also rejects users
 # without write access; the `if` below just avoids runner time on their comments.
-#
-# claude-review.yml can also ask for fixes: on a PR Claude opened, its summary
-# comment ends with a marked @claude request. The guard job accepts that one
-# kind of comment from claude[bot] and caps how many a PR gets, so a review
-# that keeps asking can't loop forever. Keep MAX_FIX_REQUESTS equal to the
-# review's MAX_ROUNDS - 1.
 
 on:
   issue_comment:
@@ -22,11 +16,8 @@ on:
   issues:
     types: [opened]
 
-env:
-  MAX_FIX_REQUESTS: 2
-
 jobs:
-  guard:
+  claude:
     if: >-
       (github.event_name == 'issues'
         && (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude'))
@@ -35,37 +26,6 @@ jobs:
       (github.event_name != 'issues'
         && contains(github.event.comment.body, '@claude')
         && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
-      ||
-      (github.event_name == 'issue_comment'
-        && github.event.issue.pull_request
-        && github.event.comment.user.login == 'claude[bot]'
-        && contains(github.event.comment.body, '<!-- claude-review:fix-request -->'))
-    runs-on: ubuntu-latest
-    permissions:
-      issues: read
-      pull-requests: read
-    outputs:
-      ok: ${{ steps.cap.outputs.ok }}
-    steps:
-      - name: Cap automated fix requests
-        id: cap
-        env:
-          GH_TOKEN: ${{ github.token }}
-          AUTHOR: ${{ github.event.comment.user.login }}
-          NUMBER: ${{ github.event.issue.number }}
-        run: |
-          if [ "$AUTHOR" != "claude[bot]" ]; then
-            echo "ok=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          n=$(gh api --paginate "repos/${{ github.repository }}/issues/$NUMBER/comments" \
-            --jq '.[] | select(.user.login == "claude[bot]" and (.body | contains("<!-- claude-review:fix-request -->"))) | .id' | wc -l)
-          echo "Automated fix requests on this PR: $n (cap: $MAX_FIX_REQUESTS)"
-          if [ "$n" -le "$MAX_FIX_REQUESTS" ]; then echo "ok=true"; else echo "ok=false"; fi >> "$GITHUB_OUTPUT"
-
-  claude:
-    needs: guard
-    if: needs.guard.outputs.ok == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -128,9 +88,6 @@ jobs:
           # From `claude setup-token`, run while signed in to the Pitt Research org,
           # so runs draw on that seat's monthly cap.
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # The review's fix requests come from claude[bot]. Name it explicitly;
-          # '*' would let any GitHub App trigger this.
-          allowed_bots: "claude[bot]"
           # Commit through GitHub's API (the action's file-ops MCP server) instead
           # of `git push` in Bash. MCP servers run outside the Bash sandbox, whose
           # network proxy refuses github.com under Pitt's policy. Commits also
@@ -139,10 +96,8 @@ jobs:
           # Don't pass github_token: PRs and commits made with GITHUB_TOKEN don't
           # trigger CI. The action authenticates gh with its app token instead.
           # Sonnet does the work; Opus advises on planning, recurring failures,
-          # and the final completion check. Under Pitt's policy, commands that
-          # run outside the sandbox have been refused even when they match this
-          # list, so `gh pr create` doesn't work; Claude falls back to the
-          # action's "Create a PR" link.
+          # and the final completion check. The gh rules let Claude open the PR
+          # and check for an existing one; merging, closing, and editing stay denied.
           claude_args: >-
             --model sonnet
             --advisor opus
@@ -161,18 +116,15 @@ jobs:
           # its own temp directory, so /tmp is read-only without this.
           # ~/.psychopy3 is where PsychoPy writes its preferences.
           #
-          # These are the settings from the last working version (2026-12-24).
-          # The 2026-12-25 change broke this workflow: Claude's tool calls were
-          # refused and it never commented. That change added "allowedDomains":
-          # ["api.github.com"], removed the gh pr exclusion, and set
-          # GH_NO_UPDATE_NOTIFIER; which of the three did it is untested. Test
-          # any change to this block on a throwaway issue first, and read the
-          # refused-calls report below.
+          # `gh pr create` runs in Bash and needs GitHub's network, so it runs
+          # outside the sandbox. The exclusion matches only a command that
+          # starts with `gh pr`, so a chained command such as
+          # `cd x && gh pr create` would still be sandboxed and refused.
           #
           # All of this must be passed here, not in the repo's
-          # .claude/settings.json: Claude Code ignores the repository's sandbox
-          # allowances under Pitt's policy, but honors user-level settings,
-          # which is where this input lands.
+          # .claude/settings.json. Under Pitt's admin-required sandbox, Claude
+          # Code ignores a repository's allowWrite and excludedCommands entries,
+          # but this input lands in user-level settings, which it honors.
           settings: |
             {
               "sandbox": {

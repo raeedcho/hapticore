@@ -131,9 +131,8 @@ jobs:
             @claude Fix the blocking problems in this review, and nothing else. Run the checks in AGENTS.md, then commit all the fixes in one commit. If you disagree with an item, leave that code unchanged and explain why in your progress comment.
 
             The handoff line is: @${{ github.repository_owner }} ready for your review.
-          # Pitt's allowManagedPermissionRulesOnly makes Claude Code ignore this
-          # allowlist. Shell commands run because the sandbox auto-allows what
-          # runs inside it. The list stays for setups without that policy.
+          # Under Pitt's policy, commands that run outside the sandbox have been
+          # refused even when they match this list; commands inside it run.
           claude_args: >-
             --model opus
             --allowedTools "Read,Grep,Glob,Bash(gh pr view *),Bash(gh pr diff *),Bash(gh pr checks *),Bash(gh pr comment *),Bash(gh issue view *),mcp__github_inline_comment__create_inline_comment"
@@ -161,7 +160,11 @@ jobs:
           ROUND: ${{ steps.ctx.outputs.round }}
           EXEC_FILE: ${{ steps.review.outputs.execution_file }}
         run: |
-          if [ -n "$EXEC_FILE" ] && [ -f "$EXEC_FILE" ]; then
+          if [ -z "$EXEC_FILE" ]; then
+            echo "::error::Claude didn't run this round; see the Review step's log. The usual cause is a workflow-validation skip: this PR's copy of the workflow differs from main's. Update the PR branch from main, then mark it ready again."
+            exit 1
+          fi
+          if [ -f "$EXEC_FILE" ]; then
             denials=$(python3 - "$EXEC_FILE" 2>/dev/null <<'PY' || true
           import json, sys
           text = open(sys.argv[1]).read()

@@ -122,9 +122,8 @@ jobs:
           fi
           echo "Docker socket is not reachable."
 
-      - uses: anthropics/claude-code-action@v1
-        env:
-          GH_NO_UPDATE_NOTIFIER: "1"   # gh's update check writes outside the sandbox
+      - id: claude
+        uses: anthropics/claude-code-action@v1
         with:
           # From `claude setup-token`, run while signed in to the Pitt Research org,
           # so runs draw on that seat's monthly cap.
@@ -140,10 +139,10 @@ jobs:
           # Don't pass github_token: PRs and commits made with GITHUB_TOKEN don't
           # trigger CI. The action authenticates gh with its app token instead.
           # Sonnet does the work; Opus advises on planning, recurring failures,
-          # and the final completion check. Pitt's allowManagedPermissionRulesOnly
-          # makes Claude Code ignore this allowlist: shell commands run because
-          # the sandbox auto-allows what runs inside it. The list stays for
-          # setups without that policy.
+          # and the final completion check. Under Pitt's policy, commands that
+          # run outside the sandbox have been refused even when they match this
+          # list, so `gh pr create` doesn't work; Claude falls back to the
+          # action's "Create a PR" link.
           claude_args: >-
             --model sonnet
             --advisor opus
@@ -162,10 +161,13 @@ jobs:
           # its own temp directory, so /tmp is read-only without this.
           # ~/.psychopy3 is where PsychoPy writes its preferences.
           #
-          # allowedDomains: `gh pr create` runs inside the sandbox, where it's
-          # auto-allowed, and needs GitHub's API. Don't exclude gh from the
-          # sandbox instead: excluded commands need an allow rule, which Pitt's
-          # policy ignores, so they're refused.
+          # These are the settings from the last working version (2026-12-24).
+          # The 2026-12-25 change broke this workflow: Claude's tool calls were
+          # refused and it never commented. That change added "allowedDomains":
+          # ["api.github.com"], removed the gh pr exclusion, and set
+          # GH_NO_UPDATE_NOTIFIER; which of the three did it is untested. Test
+          # any change to this block on a throwaway issue first, and read the
+          # refused-calls report below.
           #
           # All of this must be passed here, not in the repo's
           # .claude/settings.json: Claude Code ignores the repository's sandbox
@@ -174,10 +176,48 @@ jobs:
           settings: |
             {
               "sandbox": {
-                "network": {
-                  "allowAllUnixSockets": true,
-                  "allowedDomains": ["api.github.com"]
-                },
-                "filesystem": {"allowWrite": ["/tmp", "~/.psychopy3"]}
+                "network": {"allowAllUnixSockets": true},
+                "filesystem": {"allowWrite": ["/tmp", "~/.psychopy3"]},
+                "excludedCommands": ["gh pr *"]
               }
             }
+
+      # Lists any tool calls the run refused, so a run that quietly did nothing
+      # explains itself. It warns rather than fails, since Claude sometimes tries
+      # a refused tool and recovers.
+      - name: Report refused tool calls
+        if: always()
+        env:
+          EXEC_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          if [ -z "$EXEC_FILE" ] || [ ! -f "$EXEC_FILE" ]; then
+            echo "No execution log, so Claude didn't run; see the Claude step's log."
+            exit 0
+          fi
+          denials=$(python3 - "$EXEC_FILE" 2>/dev/null <<'PY' || true
+          import json, sys
+          text = open(sys.argv[1]).read()
+          try:
+              data = json.loads(text)
+          except ValueError:  # one JSON object per line
+              data = [json.loads(l) for l in text.splitlines() if l.strip()[:1] in "{["]
+          def results(x):
+              if isinstance(x, dict):
+                  if x.get("type") == "result":
+                      yield x
+                  for v in x.values():
+                      yield from results(v)
+              elif isinstance(x, list):
+                  for v in x:
+                      yield from results(v)
+          for r in results(data):
+              for d in r.get("permission_denials") or []:
+                  print(f"{d.get('tool_name')}: {json.dumps(d.get('tool_input'))[:300]}")
+          PY
+          )
+          if [ -n "$denials" ]; then
+            echo "::warning::Claude's run refused these tool calls:"
+            echo "$denials"
+          else
+            echo "No tool calls were refused."
+          fi

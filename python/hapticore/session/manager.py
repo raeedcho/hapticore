@@ -11,7 +11,6 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import datetime
-import json
 import logging
 import multiprocessing
 import multiprocessing.queues
@@ -40,10 +39,16 @@ from hapticore.core.messaging import EventPublisher
 from hapticore.dashboard import _spawn_ctx
 from hapticore.dashboard.status_dashboard import StatusDashboardProcess
 from hapticore.dashboard.workspace_mirror import WorkspaceMirrorProcess
-from hapticore.datalog import DataLoggerProcess
+from hapticore.datalog import DATA_FORMAT_VERSION, DataLoggerProcess
 from hapticore.display import make_display_interface
 from hapticore.haptic import make_haptic_interface
 from hapticore.recording.ripple_process import RippleProcess
+from hapticore.session.receipt_io import (
+    clock_pair,
+    clock_pair_json,
+    collect_software_info,
+    write_json_atomic,
+)
 from hapticore.sync import make_sync_interface
 from hapticore.tasks.trial_manager import TrialManager
 
@@ -114,17 +119,29 @@ class RecordingSegment:
     active_params: dict[str, Any]
     start_utc: datetime.datetime
     start_trial: int
+    start_monotonic_s: float
     trellis_file_name_base: str | None = None
 
-    def to_metadata(self, end_utc: datetime.datetime, end_trial: int) -> dict[str, Any]:
-        """Build metadata dict for the session receipt's segments list."""
+    def to_metadata(
+        self,
+        end_utc: datetime.datetime | None = None,
+        end_trial: int | None = None,
+    ) -> dict[str, Any]:
+        """Build metadata dict for the receipts.
+
+        Without ``end_utc`` and ``end_trial`` (the segment is still
+        recording), the fields known only at stop are ``None``.
+        """
         return {
             "label": self.label,
             "path": str(self.directory),
             "timing": {
                 "start_utc": self.start_utc.isoformat(),
-                "end_utc": end_utc.isoformat(),
-                "duration_s": (end_utc - self.start_utc).total_seconds(),
+                "end_utc": end_utc.isoformat() if end_utc is not None else None,
+                "duration_s": (
+                    (end_utc - self.start_utc).total_seconds()
+                    if end_utc is not None else None
+                ),
             },
             "trial_range": [self.start_trial, end_trial],
             "active_params": self.active_params,
@@ -206,6 +223,9 @@ class SessionManager:
         self._session_dir: Path | None = None
         self._log_stack: contextlib.ExitStack | None = None
         self._start_utc: datetime.datetime | None = None
+        self._start_monotonic_s: float | None = None
+        self._stop_clock: tuple[float, datetime.datetime] | None = None
+        self._software: dict[str, Any] | None = None
         self._running: bool = False
 
         self._segments: list[dict[str, Any]] = []
@@ -253,6 +273,8 @@ class SessionManager:
                 "(mouse position comes from the PsychoPy window)."
             )
 
+        self._software = collect_software_info()
+        self._stop_clock = None
         self._session_id = self._build_session_id()
         self._session_dir = self._create_session_dirs()
         (self._session_dir / _NOTES_FILE_NAME).write_text(_NOTES_HEADER, encoding="utf-8")
@@ -337,6 +359,9 @@ class SessionManager:
             if self._config.recording.ripple is not None:
                 self._start_ripple_process()
 
+            self._start_monotonic_s, self._start_utc = clock_pair()
+            self._write_session_receipt(complete=False)
+
         except Exception:
             logger.exception("Session start failed")
             try:
@@ -356,7 +381,6 @@ class SessionManager:
                     self._close_log_stack()
             raise
 
-        self._start_utc = datetime.datetime.now(datetime.UTC)
         self._running = True
         logger.info("Session started: %s -> %s", self._session_id, self._session_dir)
 
@@ -367,7 +391,7 @@ class SessionManager:
         2. Shut down DataLoggerProcess.
         3. Shut down RippleProcess.
         4. Close hardware interface ExitStack (haptic, display, sync).
-        5. Write session receipt JSON.
+        5. Rewrite the session receipt as complete.
         6. Clean up interface refs, ZMQ publisher and context.
 
         Uses try/finally so that interface refs and ZMQ infrastructure are
@@ -387,7 +411,8 @@ class SessionManager:
                 self._exit_stack = None
 
             if self._session_dir is not None:
-                self._write_session_receipt()
+                self._stop_clock = clock_pair()
+                self._write_session_receipt(complete=True)
         finally:
             self._running = False
             self._haptic = None
@@ -520,24 +545,32 @@ class SessionManager:
         if self._config.recording.ripple is not None:
             (segment_dir / "neural" / "ripple").mkdir(parents=True)
 
-        # Start DataLoggerProcess for this segment
-        segment_file_prefix = f"{self._session_id}_{segment_label}"
-        if self._config.recording.data_logging_enabled:
-            self._start_data_logger_for_segment(segment_dir, segment_file_prefix)
-
         # Build Trellis file name pointing into segment's neural/ripple/
         trellis_file_name_base = self._build_trellis_file_name_base(
             segment_label=segment_label,
         )
 
-        self._current_segment = RecordingSegment(
+        start_monotonic_s, start_utc = clock_pair()
+        seg = RecordingSegment(
             label=segment_label,
             directory=segment_dir,
             active_params=dict(active_params) if active_params is not None else {},
-            start_utc=datetime.datetime.now(datetime.UTC),
+            start_utc=start_utc,
             start_trial=self._trial_manager.current_trial,
+            start_monotonic_s=start_monotonic_s,
             trellis_file_name_base=trellis_file_name_base,
         )
+
+        # Write the receipt first, so a crash leaves the config snapshot and
+        # event codes needed to decode the segment's files.
+        self._write_segment_receipt(seg)
+
+        # Start DataLoggerProcess for this segment
+        segment_file_prefix = f"{self._session_id}_{segment_label}"
+        if self._config.recording.data_logging_enabled:
+            self._start_data_logger_for_segment(segment_dir, segment_file_prefix)
+
+        self._current_segment = seg
 
         self._publish_session("start_sync")
         self._publish_session("start_camera_trigger")
@@ -582,19 +615,24 @@ class SessionManager:
         self._publish_session("stop_sync")
 
         # Capture end state once — shared by receipt and metadata
-        end_utc = datetime.datetime.now(datetime.UTC)
+        end_clock = clock_pair()
+        end_utc = end_clock[1]
         end_trial = self._trial_manager.current_trial
 
         # Write segment receipt before stopping DataLoggerProcess
         try:
             self._write_segment_receipt(
-                end_utc, end_trial, logger_alive, logger_exit_code,
+                seg, end_clock, end_trial, logger_alive, logger_exit_code,
             )
         except Exception:
             logger.exception("Failed to write segment receipt")
 
         # Record segment metadata for the session receipt
         self._segments.append(seg.to_metadata(end_utc, end_trial))
+        try:
+            self._write_session_receipt(complete=False)
+        except Exception:
+            logger.exception("Failed to update session receipt")
 
         # Wait for DataLoggerProcess to exit after stop_recording so its
         # queued messages are written; shutdown is the fallback.
@@ -1159,12 +1197,18 @@ class SessionManager:
 
     def _write_segment_receipt(
         self,
-        end_utc: datetime.datetime,
-        end_trial: int,
+        seg: RecordingSegment,
+        end_clock: tuple[float, datetime.datetime] | None = None,
+        end_trial: int | None = None,
         data_logger_alive: bool | None = None,
         data_logger_exit_code: int | None = None,
     ) -> None:
-        """Write segment_receipt.json to the current segment directory.
+        """Write segment_receipt.json to the segment's directory.
+
+        Written at segment start with ``complete: false`` and rewritten at
+        stop with ``complete: true``. Without ``end_clock``, the fields known
+        only at stop (end time, duration, end trial, trial summary, logger
+        status, stop clock) are ``None``.
 
         The segment receipt captures everything needed to understand this
         segment in isolation:
@@ -1175,6 +1219,7 @@ class SessionManager:
         - Trial summary (session-wide count and outcomes)
         - Recording systems and hardware info
         - Segment timing and trial range
+        - Format version, software identity, and clock pairs
 
         Per-trial parameter values are in the ``trials.tsv`` ``params``
         column. ``params.tsv`` records when configured values changed,
@@ -1187,41 +1232,57 @@ class SessionManager:
         if data logging is disabled), and ``data_logger_exit_code`` is
         recorded only if the logger had already exited.
         """
-        seg = self._current_segment
-        if seg is None or self._session_id is None:
-            raise RuntimeError("Cannot write segment receipt outside a recording")
+        if self._session_id is None:
+            raise RuntimeError("Cannot write segment receipt before start()")
 
-        # Start with the segment's own metadata (timing, trial_range, etc.)
-        receipt = seg.to_metadata(end_utc, end_trial)
-
-        # Extend with session-level context
+        complete = end_clock is not None
+        receipt = seg.to_metadata(
+            end_clock[1] if end_clock is not None else None, end_trial,
+        )
         receipt.update({
+            "complete": complete,
+            "data_format_version": DATA_FORMAT_VERSION,
+            "software": self._software,
+            "clocks": {
+                "start": clock_pair_json((seg.start_monotonic_s, seg.start_utc)),
+                "stop": clock_pair_json(end_clock) if end_clock is not None else None,
+            },
             "session_id": self._session_id,
             "subject_id": self._config.subject.subject_id,
             "experiment_name": self._config.experiment_name,
             "config_snapshot": self._config.model_dump(mode="json"),
-            "trial_summary": self._trial_manager.get_summary(),
+            "trial_summary": self._trial_manager.get_summary() if complete else None,
             "recording": {
                 "data_logging_enabled": self._config.recording.data_logging_enabled,
                 "trellis_file_name_base": seg.trellis_file_name_base,
-                "data_logger_complete": data_logger_alive,
-                "data_logger_exit_code": data_logger_exit_code,
+                "data_logger_complete": data_logger_alive if complete else None,
+                "data_logger_exit_code": data_logger_exit_code if complete else None,
             },
             "hardware": self._build_hardware_info(),
             "event_codes": self._build_event_codes(),
         })
 
         receipt_path = seg.directory / "segment_receipt.json"
-        with receipt_path.open("w") as f:
-            json.dump(receipt, f, indent=2)
-        logger.info("Segment receipt written: %s", receipt_path)
+        write_json_atomic(receipt_path, receipt)
+        logger.info("Segment receipt written: %s (complete=%s)", receipt_path, complete)
 
-    def _write_session_receipt(self) -> None:
-        """Write session_receipt.json to session_dir."""
-        if self._session_dir is None or self._session_id is None or self._start_utc is None:
+    def _write_session_receipt(self, *, complete: bool) -> None:
+        """Write session_receipt.json to session_dir.
+
+        Written at start and after each segment with ``complete: false``,
+        and at stop with ``complete: true``. Fields known only at stop (end
+        time, duration, trial summary, stop clock) are ``None`` until then.
+        """
+        if (
+            self._session_dir is None
+            or self._session_id is None
+            or self._start_utc is None
+            or self._start_monotonic_s is None
+        ):
             raise RuntimeError("Cannot write receipt before start()")
 
-        end_utc = datetime.datetime.now(datetime.UTC)
+        stop_clock = self._stop_clock if complete else None
+        end_utc = stop_clock[1] if stop_clock is not None else None
 
         ripple_info: dict[str, Any] | None = None
         if self._config.recording.ripple is not None:
@@ -1235,13 +1296,23 @@ class SessionManager:
             }
 
         receipt: dict[str, Any] = {
+            "complete": complete,
+            "data_format_version": DATA_FORMAT_VERSION,
+            "software": self._software,
+            "clocks": {
+                "start": clock_pair_json((self._start_monotonic_s, self._start_utc)),
+                "stop": clock_pair_json(stop_clock) if stop_clock is not None else None,
+            },
             "session_id": self._session_id,
             "subject_id": self._config.subject.subject_id,
             "experiment_name": self._config.experiment_name,
             "timing": {
                 "start_utc": self._start_utc.isoformat(),
-                "end_utc": end_utc.isoformat(),
-                "duration_s": (end_utc - self._start_utc).total_seconds(),
+                "end_utc": end_utc.isoformat() if end_utc is not None else None,
+                "duration_s": (
+                    (end_utc - self._start_utc).total_seconds()
+                    if end_utc is not None else None
+                ),
             },
             "config_snapshot": self._config.model_dump(mode="json"),
             "initial_params": (
@@ -1254,12 +1325,11 @@ class SessionManager:
                 "ripple": ripple_info,
                 "data_logging_enabled": self._config.recording.data_logging_enabled,
             },
-            "trial_summary": self._trial_manager.get_summary(),
+            "trial_summary": self._trial_manager.get_summary() if complete else None,
             "hardware": self._build_hardware_info(),
             "event_codes": self._build_event_codes(),
         }
 
         receipt_path = self._session_dir / "session_receipt.json"
-        with receipt_path.open("w") as f:
-            json.dump(receipt, f, indent=2)
-        logger.info("Session receipt written: %s", receipt_path)
+        write_json_atomic(receipt_path, receipt)
+        logger.info("Session receipt written: %s (complete=%s)", receipt_path, complete)

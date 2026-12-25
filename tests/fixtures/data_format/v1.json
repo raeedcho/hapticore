@@ -1,0 +1,137 @@
+{
+  "clocks_keys": [
+    "start",
+    "stop"
+  ],
+  "data_format_version": 1,
+  "event_codes_entry_keys": [
+    "code",
+    "kind",
+    "name"
+  ],
+  "haptic_msgpack_fields": [
+    "timestamp",
+    "sequence",
+    "position",
+    "velocity",
+    "force",
+    "active_field",
+    "field_state"
+  ],
+  "segment_dir_files": [
+    "behavior/audio.tsv",
+    "behavior/display.tsv",
+    "behavior/events.tsv",
+    "behavior/fields.tsv",
+    "behavior/haptic.msgpack",
+    "behavior/params.tsv",
+    "behavior/teensy_commands.tsv",
+    "behavior/trials.tsv",
+    "segment_receipt.json"
+  ],
+  "segment_receipt_keys": [
+    "active_params",
+    "clocks",
+    "complete",
+    "config_snapshot",
+    "data_format_version",
+    "event_codes",
+    "experiment_name",
+    "hardware",
+    "label",
+    "path",
+    "recording",
+    "session_id",
+    "software",
+    "subject_id",
+    "timing",
+    "trial_range",
+    "trial_summary"
+  ],
+  "session_dir_entries": [
+    "logs/",
+    "notes.tsv",
+    "seg-001/",
+    "session_receipt.json"
+  ],
+  "session_receipt_keys": [
+    "clocks",
+    "complete",
+    "config_snapshot",
+    "data_format_version",
+    "event_codes",
+    "experiment_name",
+    "hardware",
+    "initial_params",
+    "recording",
+    "segments",
+    "session_id",
+    "software",
+    "subject_id",
+    "timing",
+    "trial_summary"
+  ],
+  "software_keys": [
+    "git_commit",
+    "git_dirty",
+    "hapticore_version"
+  ],
+  "tsv_headers": {
+    "audio.tsv": [
+      "timestamp_s",
+      "cue"
+    ],
+    "display.tsv": [
+      "flip_time_s",
+      "sequence",
+      "command_time_s",
+      "photodiode",
+      "changes"
+    ],
+    "events.tsv": [
+      "timestamp_s",
+      "trial_number",
+      "msg_type",
+      "name",
+      "event_code",
+      "trigger",
+      "data"
+    ],
+    "fields.tsv": [
+      "timestamp_s",
+      "trial_number",
+      "success",
+      "no_reply",
+      "error",
+      "field"
+    ],
+    "notes.tsv": [
+      "timestamp_s",
+      "time_utc",
+      "trial_number",
+      "segment",
+      "text"
+    ],
+    "params.tsv": [
+      "timestamp_s",
+      "trial_number",
+      "param",
+      "old_value",
+      "new_value"
+    ],
+    "teensy_commands.tsv": [
+      "timestamp_s",
+      "sequence",
+      "command"
+    ],
+    "trials.tsv": [
+      "timestamp_s",
+      "trial_number",
+      "block_number",
+      "outcome",
+      "condition",
+      "params",
+      "extra_data"
+    ]
+  }
+}

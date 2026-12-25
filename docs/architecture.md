@@ -221,11 +221,11 @@ Offline alignment extracts sync edges from each system (emitted by the Teensy sy
 
 ```
 {recording.save_dir}/sub-{subject}/ses-{YYYYMMDD}_{NNN}/
-├── session_receipt.json                # timing, event codes, config snapshot, segment list, trial summary; parameter changes are in each segment's *_params.tsv
+├── session_receipt.json                # written at start (complete: false), rewritten after each segment and at stop (complete: true): data_format_version, software, clock pairs, timing, event codes, config snapshot, segment list, trial summary; parameter changes are in each segment's *_params.tsv
 ├── notes.tsv                           # experimenter notes (timestamp_s, time_utc, trial_number, segment, text), written by SessionManager
 ├── logs/                               # one file per process: main.log, display.log, sync.log, ripple.log, data_logger.log, status_dashboard.log, workspace_mirror.log, haptic_server.log
 └── {segment}/                          # seg-001, seg-002, … or a custom label
-    ├── segment_receipt.json            # event codes, config snapshot, trial summary, and recording settings for this segment
+    ├── segment_receipt.json            # written at segment start (complete: false), rewritten at stop (complete: true): data_format_version, software, clock pairs, event codes, config snapshot, trial summary, and recording settings for this segment
     ├── behavior/
     │   ├── *_events.tsv                # all state transitions and events (timestamp, trial, msg_type, name, event_code, trigger for states, data as JSON for events)
     │   ├── *_trials.tsv                # per-trial summary, including the parameter values each trial used
@@ -241,9 +241,11 @@ Offline alignment extracts sync edges from each system (emitted by the Teensy sy
     └── sync/                           # extracted sync edges, *_sync_edges.tsv (planned)
 ```
 
+Both receipts carry `data_format_version` (`DATA_FORMAT_VERSION` in `hapticore/datalog/__init__.py`, currently 1), `software` (`hapticore_version`, and `git_commit` and `git_dirty`, which are `null` when git or the repository is unavailable), and `clocks`: `start` and `stop` pairs of `monotonic_s` and `utc` read back to back, with `stop` `null` until the receipt is complete. Receipts are written atomically (temporary file, then `os.replace()`). `tests/integration/test_data_format.py` compares the files, TSV headers, and receipt keys of a mock session with `tests/fixtures/data_format/v{N}.json` and fails on any structural change without a version bump.
+
 `save_dir` must be a local disk: the main process writes `logs/main.log` synchronously on the Control Center's tick thread. Files record `hapticore.*` loggers at DEBUG and all other loggers at WARNING; the console shows INFO and above. Each line carries the UTC time, the process's `time.monotonic()` value, level, process name, logger name, and message. Each file has a single writer (the per-segment `DataLoggerProcess` instances run one after another and append to `data_logger.log`). Logs are not rotated. Output that bypasses Python logging (PsychoPy, Qt, OpenGL drivers, xipppy, the C++ server) is not captured.
 
-**After a crash.** In every case, each process's log keeps every line written before the crash, a segment keeps each TSV row written before the crash (rows are line-buffered), and `haptic.msgpack` minus at most its last buffer (the last map may be truncated; a reader stops at the last complete one). If the main process died, its child processes notice within about a second and shut down through their normal paths, so the logger's files are closed; neither `segment_receipt.json` nor `session_receipt.json` is written. If the logger died, `segment_receipt.json` records `data_logger_complete: false`.
+**After a crash.** In every case, each process's log keeps every line written before the crash, a segment keeps each TSV row written before the crash (rows are line-buffered), and `haptic.msgpack` minus at most its last buffer (the last map may be truncated; a reader stops at the last complete one). If the main process died, its child processes notice within about a second and shut down through their normal paths, so the logger's files are closed; the receipts written at start remain, with `complete: false`, `null` for the fields known only at stop, and the `config_snapshot` and `event_codes` needed to decode the files. If the logger died, `segment_receipt.json` records `data_logger_complete: false`.
 
 ## Message schemas
 

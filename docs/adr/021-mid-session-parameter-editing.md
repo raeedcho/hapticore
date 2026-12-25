@@ -1,6 +1,6 @@
 # ADR-021: Mid-session parameter editing
 
-**Status:** Accepted
+**Status:** Accepted. ADR-024 resolves this ADR's `set_field()` failure consequence.
 **Date:** 2026-12-10
 **Amends:** ADR-018, section "Mid-session updates"
 

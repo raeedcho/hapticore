@@ -1414,7 +1414,7 @@ class TestRejectedField:
             assert sent[0] == SimpleTestTask.STATE_CODES["iti"]
             assert task.state == "active"
             assert task.trial_number == 1
-            assert task.timer.check() == []  # old timers were cancelled
+            assert not task.timer.is_active("time_expired")  # old timers were cancelled
         finally:
             controller.teardown()
             pub.close()

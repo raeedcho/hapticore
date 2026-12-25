@@ -174,7 +174,7 @@ class TaskController:
         failure = self.task.pop_field_failure()
         if failure is not None:
             raise RuntimeError(
-                f"Force field '{self.task.pop_field_failure_type()}' was rejected "
+                f"Force field '{self.task.last_field_failure_type()}' was rejected "
                 f"during task setup: {failure.error}"
             )
 
@@ -588,7 +588,7 @@ class TaskController:
         failure = self.task.pop_field_failure()
         if failure is None:
             return
-        field_type = self.task.pop_field_failure_type()
+        field_type = self.task.last_field_failure_type()
         error = failure.error or ""
 
         # Count once per trial, whatever the number of rejections in it.

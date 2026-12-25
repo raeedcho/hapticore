@@ -245,7 +245,7 @@ class BaseTask(ABC):
         ))
         if not response.success:
             logger.error(
-                "set_force_field rejected for field '%s': %s",
+                "set_force_field failed for field '%s': %s",
                 field_type, response.error,
             )
             # The first failure is the one reported.
@@ -259,6 +259,6 @@ class BaseTask(ABC):
         self._field_failure = None
         return failure
 
-    def pop_field_failure_type(self) -> str:
+    def last_field_failure_type(self) -> str:
         """Field type of the failure last returned by ``pop_field_failure()``."""
         return self._field_failure_type

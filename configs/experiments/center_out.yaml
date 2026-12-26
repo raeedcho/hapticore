@@ -10,6 +10,7 @@
 #   Marino et al. 2025 (Neuron, doi:10.1016/j.neuron.2025.07.030), monkey E.
 
 experiment_name: "center_out_reaching"
+description: "Delayed center-out reaching to eight targets with randomized hold periods."
 
 task:
   task_class: "hapticore.tasks.center_out.CenterOutTask"

@@ -5,11 +5,16 @@ experiment_name: "center_out_reaching"  # required
 
 subject:  # required
   subject_id: "monkey_M"  # required
-  species: "macaque"
-  implant_info:
-    array_type: "utah"
-    hemisphere: "left"
-    area: "M1"
+  species: "Macaca mulatta"
+  sex: "M"
+  date_of_birth: 2015-03-01
+  arrays:
+    - name: "M1"
+      location: "primary motor cortex"
+      hemisphere: "left"
+      device: "Blackrock Utah array, 96 channels"
+      first_channel: 1
+      n_channels: 96
 
 haptic:
   backend: dhd  # one of: dhd | mock

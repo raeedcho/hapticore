@@ -1,7 +1,11 @@
 # Test fixture: subject layer
 subject:
   subject_id: "test_monkey"
-  species: "macaque"
-  implant_info:
-    array_type: "utah"
-    hemisphere: "right"
+  species: "Macaca mulatta"
+  arrays:
+    - name: "M1"
+      location: "primary motor cortex"
+      hemisphere: "right"
+      device: "Blackrock Utah array, 96 channels"
+      first_channel: 1
+      n_channels: 96

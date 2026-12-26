@@ -68,7 +68,7 @@ class TestCLIRun:
             subject=str(configs / "subject" / "example_subject.yaml"),
             experiment=str(configs / "experiments" / "center_out.yaml"),
             extra_config=[],
-            experiment_name=None, fast=True,
+            experiment_name=None, fast=True, lab=None,
         )
 
         start = time.monotonic()
@@ -79,6 +79,32 @@ class TestCLIRun:
             f"Fast run took {elapsed:.1f}s — timing overrides "
             f"are probably not being applied"
         )
+
+    def test_lab_flag_passes_file_through(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """--lab PATH reaches load_session_config and lands in config.lab."""
+        import hapticore.core.config as config_module
+        from hapticore.cli import _run
+
+        configs = Path(__file__).parents[2] / "configs"
+        loaded: list[config_module.ExperimentConfig] = []
+        real_load = config_module.load_session_config
+
+        def recording_load(**kwargs: object) -> config_module.ExperimentConfig:
+            config = real_load(**kwargs)  # type: ignore[arg-type]
+            loaded.append(config)
+            return config
+
+        monkeypatch.setattr(config_module, "load_session_config", recording_load)
+        args = Namespace(
+            rig=str(configs / "rig" / "ci.yaml"),
+            subject=str(configs / "subject" / "example_subject.yaml"),
+            experiment=str(configs / "experiments" / "center_out.yaml"),
+            extra_config=[],
+            experiment_name=None, fast=True, lab=str(configs / "lab.yaml"),
+        )
+        _run(args)
+        assert loaded[0].lab is not None
+        assert loaded[0].lab.lab == "SMILE"
 
     def test_run_mouse_input_with_mock_display_fails(
         self, capsys: pytest.CaptureFixture[str], tmp_path: Path,
@@ -98,7 +124,7 @@ class TestCLIRun:
             subject=str(configs / "subject" / "example_subject.yaml"),
             experiment=str(configs / "experiments" / "center_out.yaml"),
             extra_config=[str(override)],
-            experiment_name=None, fast=False,
+            experiment_name=None, fast=False, lab=None,
         )
         with pytest.raises(SystemExit) as exc_info:
             _run(args)
@@ -113,7 +139,7 @@ class TestCLIRun:
 
         args = Namespace(
             rig=None, subject=None, experiment=None, extra_config=[],
-            experiment_name=None, fast=False,
+            experiment_name=None, fast=False, lab=None,
         )
         with pytest.raises(SystemExit) as exc_info:
             _run(args)

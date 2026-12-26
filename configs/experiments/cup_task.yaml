@@ -7,6 +7,7 @@
 # (Y/Z constraint), so this task is always 1D transport along X.
 
 experiment_name: "cup_transport"
+description: "One-dimensional cup-and-ball transport between two targets without spilling."
 
 task:
   task_class: "hapticore.tasks.cup_task.CupTask"

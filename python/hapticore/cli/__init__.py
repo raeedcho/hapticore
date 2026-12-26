@@ -34,6 +34,7 @@ def _run(args: argparse.Namespace) -> None:
 
     config = load_session_config(
         rig=args.rig, subject=args.subject, experiment=args.experiment,
+        lab=args.lab,
         extra=args.extra_config or [],
         overrides=session_overrides or None,
     )
@@ -162,12 +163,16 @@ def main() -> None:
         help="Name for this experiment session (overrides YAML value)",
     )
     run_parser.add_argument(
+        "--lab",
+        help="Path to lab config YAML (institution, lab); merged before all other layers",
+    )
+    run_parser.add_argument(
         "--rig",
         help="Path to rig config YAML (haptic, display, sync, ZMQ settings)",
     )
     run_parser.add_argument(
         "--subject",
-        help="Path to subject config YAML (subject_id, species, implant_info)",
+        help="Path to subject config YAML (subject_id, species, sex, date_of_birth, arrays)",
     )
     run_parser.add_argument(
         "--experiment",

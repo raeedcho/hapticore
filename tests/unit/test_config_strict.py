@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 from pathlib import Path
 
 import pytest
@@ -162,3 +163,129 @@ class TestCameraRate:
     def test_default(self) -> None:
         assert SyncConfig().camera_trigger_rate_hz == 60
         assert TeensyConfig().baud > 0
+
+
+LAB = CONFIGS_DIR / "lab.yaml"
+
+def _subject_text(arrays: list[tuple[str, int, int]]) -> str:
+    text = "subject:\n  subject_id: s\n  arrays:\n"
+    for name, first, n in arrays:
+        text += (
+            f"    - {{name: {name}, location: x, hemisphere: left, device: d, "
+            f"first_channel: {first}, n_channels: {n}}}\n"
+        )
+    return text
+
+
+def _load_subject(tmp_path: Path, subject_text: str) -> ExperimentConfig:
+    rest = "experiment_name: t\ntask: {task_class: a.b.C}\n"
+    return load_config(
+        _write(tmp_path, "s.yaml", subject_text), _write(tmp_path, "e.yaml", rest),
+    )
+
+
+class TestSubjectMetadata:
+    def test_species_binomial_loads(self, tmp_path: Path) -> None:
+        config = _load_subject(tmp_path, "subject: {subject_id: s, species: Macaca mulatta}\n")
+        assert config.subject.species == "Macaca mulatta"
+
+    def test_species_default(self, tmp_path: Path) -> None:
+        assert _load_subject(tmp_path, "subject: {subject_id: s}\n").subject.species == (
+            "Macaca mulatta"
+        )
+
+    def test_species_common_name_fails(self, tmp_path: Path) -> None:
+        with pytest.raises(ValidationError, match="species"):
+            _load_subject(tmp_path, "subject: {subject_id: s, species: macaque}\n")
+
+    @pytest.mark.parametrize("sex", ["M", "F", "U", "O"])
+    def test_sex_accepted(self, tmp_path: Path, sex: str) -> None:
+        config = _load_subject(tmp_path, f"subject: {{subject_id: s, sex: {sex}}}\n")
+        assert config.subject.sex == sex
+
+    def test_sex_rejected(self, tmp_path: Path) -> None:
+        with pytest.raises(ValidationError, match="sex"):
+            _load_subject(tmp_path, "subject: {subject_id: s, sex: male}\n")
+
+    def test_date_of_birth_parses(self, tmp_path: Path) -> None:
+        config = _load_subject(
+            tmp_path, "subject: {subject_id: s, date_of_birth: 2015-03-01}\n",
+        )
+        assert config.subject.date_of_birth == datetime.date(2015, 3, 1)
+
+    def test_date_of_birth_default_none(self, tmp_path: Path) -> None:
+        assert _load_subject(tmp_path, "subject: {subject_id: s}\n").subject.date_of_birth is None
+
+
+class TestArrays:
+    def test_valid_arrays_load(self, tmp_path: Path) -> None:
+        config = _load_subject(
+            tmp_path, _subject_text([("M1", 1, 96), ("PMd", 97, 96)]),
+        )
+        assert [a.name for a in config.subject.arrays] == ["M1", "PMd"]
+
+    def test_duplicate_names_fail(self, tmp_path: Path) -> None:
+        with pytest.raises(ValidationError, match="duplicate array name"):
+            _load_subject(tmp_path, _subject_text([("M1", 1, 96), ("M1", 97, 96)]))
+
+    def test_overlapping_channels_fail(self, tmp_path: Path) -> None:
+        with pytest.raises(ValidationError, match="overlapping"):
+            _load_subject(tmp_path, _subject_text([("M1", 1, 96), ("PMd", 96, 96)]))
+
+    def test_channel_bounds(self, tmp_path: Path) -> None:
+        with pytest.raises(ValidationError, match="first_channel"):
+            _load_subject(tmp_path, _subject_text([("M1", 0, 96)]))
+
+    def test_implant_info_is_unknown_key(self, tmp_path: Path) -> None:
+        with pytest.raises(ValidationError, match="implant_info"):
+            _load_subject(tmp_path, "subject: {subject_id: s, implant_info: {a: 1}}\n")
+
+
+class TestLabLayer:
+    def test_lab_file_populates_config(self) -> None:
+        config = load_session_config(
+            lab=LAB, rig=RIGS[0], subject=SUBJECT, experiment=EXPERIMENTS[0],
+        )
+        assert config.lab is not None
+        assert (config.lab.institution, config.lab.lab) == ("University of Pittsburgh", "SMILE")
+
+    def test_no_lab_file_gives_none(self) -> None:
+        config = load_session_config(rig=RIGS[0], subject=SUBJECT, experiment=EXPERIMENTS[0])
+        assert config.lab is None
+
+    def test_empty_lab_field_fails(self, tmp_path: Path) -> None:
+        lab = _write(tmp_path, "lab.yaml", 'lab: {institution: "", lab: L}\n')
+        with pytest.raises(ValidationError, match="institution"):
+            load_session_config(
+                lab=lab, rig=RIGS[0], subject=SUBJECT, experiment=EXPERIMENTS[0],
+            )
+
+    def test_lab_merges_before_other_layers(self, tmp_path: Path) -> None:
+        override = _write(tmp_path, "o.yaml", "lab: {institution: Other, lab: L2}\n")
+        config = load_session_config(
+            lab=LAB, rig=RIGS[0], subject=SUBJECT, experiment=EXPERIMENTS[0],
+            extra=[override],
+        )
+        assert config.lab is not None
+        assert config.lab.institution == "Other"
+
+
+class TestExperimentFields:
+    def test_experimenter_and_description_load(self, tmp_path: Path) -> None:
+        config = load_config(_write(
+            tmp_path, "c.yaml",
+            MINIMAL + 'experimenter: ["Chowdhury, Raeed"]\ndescription: "A session."\n',
+        ))
+        assert config.experimenter == ["Chowdhury, Raeed"]
+        assert config.description == "A session."
+
+    def test_defaults(self, tmp_path: Path) -> None:
+        config = load_config(_write(tmp_path, "c.yaml", MINIMAL))
+        assert config.experimenter == []
+        assert config.description == ""
+
+    def test_shipped_experiments_have_description(self) -> None:
+        for experiment in EXPERIMENTS:
+            config = load_session_config(rig=RIGS[0], subject=SUBJECT, experiment=experiment)
+            assert config.description
+            assert config.experimenter == []

@@ -9,6 +9,8 @@ Load from YAML with load_config().
 
 from __future__ import annotations
 
+import datetime
+import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal, Self
@@ -41,12 +43,82 @@ class ZMQConfig(HapticoreBaseModel):
     transport: str = "ipc"
 
 
+class ArrayConfig(HapticoreBaseModel):
+    """One implanted electrode array.
+
+    ``name`` becomes the array's NWB electrode group. ``first_channel`` and
+    ``n_channels`` give the contiguous range of Ripple front-end channels the
+    array is wired to.
+    """
+
+    name: str = Field(..., min_length=1, description="Array name, e.g. 'M1'")
+    location: str = Field(
+        ..., min_length=1, description="Brain area, e.g. 'primary motor cortex'",
+    )
+    hemisphere: Literal["left", "right"]
+    device: str = Field(
+        ..., min_length=1,
+        description="Device description, e.g. 'Blackrock Utah array, 96 channels'",
+    )
+    first_channel: int = Field(..., ge=1, description="First Ripple front-end channel")
+    n_channels: int = Field(..., ge=1, description="Number of contiguous channels")
+
+    @property
+    def last_channel(self) -> int:
+        """Last channel of the range (inclusive)."""
+        return self.first_channel + self.n_channels - 1
+
+
+_BINOMIAL_PATTERN = re.compile(r"[A-Z][a-z]+ [a-z]+")
+
+
 class SubjectConfig(HapticoreBaseModel):
-    """Subject/animal information."""
+    """Subject/animal information, including the metadata NWB and DANDI need."""
 
     subject_id: str = Field(..., min_length=1, description="Subject identifier")
-    species: str = "macaque"
-    implant_info: dict[str, Any] = Field(default_factory=dict)
+    species: str = Field(
+        default="Macaca mulatta",
+        description="Binomial species name: capitalized genus, lowercase species",
+    )
+    sex: Literal["M", "F", "U", "O"] = Field(
+        default="U", description="NWB sex: male, female, unknown, or other",
+    )
+    date_of_birth: datetime.date | None = None
+    arrays: list[ArrayConfig] = Field(default_factory=list)
+
+    @field_validator("species")
+    @classmethod
+    def _species_is_binomial(cls, value: str) -> str:
+        if not _BINOMIAL_PATTERN.fullmatch(value):
+            raise ValueError(
+                f"species must be a binomial like 'Macaca mulatta' "
+                f"(capitalized genus, one space, lowercase species), got {value!r}"
+            )
+        return value
+
+    @model_validator(mode="after")
+    def _arrays_are_distinct(self) -> Self:
+        names: set[str] = set()
+        for array in self.arrays:
+            if array.name in names:
+                raise ValueError(f"duplicate array name {array.name!r}")
+            names.add(array.name)
+        ordered = sorted(self.arrays, key=lambda a: a.first_channel)
+        for prev, nxt in zip(ordered, ordered[1:], strict=False):
+            if nxt.first_channel <= prev.last_channel:
+                raise ValueError(
+                    f"arrays {prev.name!r} (channels {prev.first_channel}-"
+                    f"{prev.last_channel}) and {nxt.name!r} (channels "
+                    f"{nxt.first_channel}-{nxt.last_channel}) have overlapping channels"
+                )
+        return self
+
+
+class LabConfig(HapticoreBaseModel):
+    """Lab identity, loaded from the installation's ``lab.yaml``."""
+
+    institution: str = Field(..., min_length=1)
+    lab: str = Field(..., min_length=1)
 
 
 class DhdConfig(HapticoreBaseModel):
@@ -498,6 +570,12 @@ class ExperimentConfig(BaseSettings):
     )
 
     experiment_name: str
+    experimenter: list[str] = Field(
+        default_factory=list,
+        description="Experimenter names written 'Last, First', as NWB expects",
+    )
+    description: str = ""
+    lab: LabConfig | None = None
     subject: SubjectConfig
     haptic: HapticConfig = Field(default_factory=HapticConfig)
     display: DisplayConfig = Field(default_factory=DisplayConfig)
@@ -596,6 +674,7 @@ def load_session_config(
     rig: str | Path,
     subject: str | Path,
     experiment: str | Path,
+    lab: str | Path | None = None,
     extra: Sequence[str | Path] = (),
     overrides: dict[str, Any] | None = None,
     cli_parse_args: bool | list[str] | tuple[str, ...] | None = None,
@@ -610,15 +689,19 @@ def load_session_config(
 
     Args:
         rig: Path to rig config YAML (haptic, display, sync, ZMQ settings).
-        subject: Path to subject config YAML (subject_id, species, implant_info).
+        subject: Path to subject config YAML (subject_id, species, sex, date_of_birth, arrays).
         experiment: Path to experiment config YAML
             (experiment_name + task: {task_class, params, conditions}).
+        lab: Optional path to the lab config YAML (``lab:`` block with
+            institution and lab). It merges before every other layer, so the
+            order is lab, rig, subject, experiment, extra, then overrides.
         extra: Additional YAML files merged on top (later files win). Pass as a
             list or tuple, e.g. ``extra=["configs/overrides.yaml"]``.
         overrides: Dict of keyword overrides (highest priority after CLI).
         cli_parse_args: If truthy, parse CLI arguments via pydantic-settings.
     """
+    layers = [] if lab is None else [lab]
     return load_config(
-        rig, subject, experiment, *extra,
+        *layers, rig, subject, experiment, *extra,
         overrides=overrides, cli_parse_args=cli_parse_args,
     )

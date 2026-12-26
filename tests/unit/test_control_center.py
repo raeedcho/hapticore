@@ -117,6 +117,24 @@ class TestConfigPanelValidation:
         panel._subject_combo.setCurrentIndex(subject_idx)
         panel._experiment_combo.setCurrentIndex(experiment_idx)
 
+    def test_validate_picks_up_lab_yaml(self, qapp: QApplication, tmp_path: Path) -> None:
+        """lab.yaml in the configs root is loaded without a picker."""
+        import shutil
+
+        root = tmp_path / "configs"
+        shutil.copytree(_CONFIGS_ROOT, root)
+        panel = ConfigPanel(configs_root=root)
+        self._select_valid_configs(panel)
+        panel._on_validate()
+        assert panel.validated_config is not None
+        assert panel.validated_config.lab is not None
+        assert panel.validated_config.lab.institution == "University of Pittsburgh"
+
+        (root / "lab.yaml").unlink()
+        panel._on_validate()
+        assert panel.validated_config is not None
+        assert panel.validated_config.lab is None
+
     def test_validate_succeeds_with_valid_configs(self, qapp: QApplication) -> None:
         """Programmatically select valid YAML files, call _on_validate(), assert config is set."""
         panel = self._make_panel()

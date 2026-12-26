@@ -21,6 +21,7 @@ CONFIGS_DIR = Path(__file__).resolve().parents[2] / "configs"
 RIGS = sorted((CONFIGS_DIR / "rig").glob("*.yaml"))
 EXPERIMENTS = sorted((CONFIGS_DIR / "experiments").glob("*.yaml"))
 SUBJECT = CONFIGS_DIR / "subject" / "example_subject.yaml"
+LAB = CONFIGS_DIR / "lab.yaml"
 
 MINIMAL = (
     "experiment_name: t\n"
@@ -104,7 +105,7 @@ class TestShippedConfigs:
     @pytest.mark.parametrize("rig", RIGS, ids=lambda p: p.name)
     @pytest.mark.parametrize("experiment", EXPERIMENTS, ids=lambda p: p.name)
     def test_rig_subject_experiment(self, rig: Path, experiment: Path) -> None:
-        config = load_session_config(rig=rig, subject=SUBJECT, experiment=experiment)
+        config = load_session_config(lab=LAB, rig=rig, subject=SUBJECT, experiment=experiment)
         assert config.experiment_name
 
     def test_flat_example(self) -> None:
@@ -112,6 +113,7 @@ class TestShippedConfigs:
 
     def test_falcon_override(self) -> None:
         load_session_config(
+            lab=LAB,
             rig=CONFIGS_DIR / "rig" / "desktop-falcon.yaml",
             subject=SUBJECT,
             experiment=CONFIGS_DIR / "experiments" / "center_out.yaml",
@@ -120,6 +122,7 @@ class TestShippedConfigs:
 
     def test_rig2_declares_sync_input(self) -> None:
         config = load_session_config(
+            lab=LAB,
             rig=CONFIGS_DIR / "rig" / "rig2.yaml",
             subject=SUBJECT,
             experiment=EXPERIMENTS[0],
@@ -165,7 +168,6 @@ class TestCameraRate:
         assert TeensyConfig().baud > 0
 
 
-LAB = CONFIGS_DIR / "lab.yaml"
 
 def _subject_text(arrays: list[tuple[str, int, int]]) -> str:
     text = "subject:\n  subject_id: s\n  arrays:\n"

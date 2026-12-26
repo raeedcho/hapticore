@@ -283,7 +283,7 @@ configs/
 
 Each layer file contains only the keys it owns. Deep merge combines them.
 
-**Merge order** (later layers win): lab, rig, subject, experiment, `extra`, then `overrides`, environment variables, and CLI arguments. The lab layer (`configs/lab.yaml`) owns the `lab:` block (`institution`, `lab`) and is optional: pass it as `lab=` to `load_session_config()` or `--lab` to `hapticore run`. Without it, `config.lab` is `None`. The Control Center loads `lab.yaml` from its configs root when the file exists. The subject layer carries the NWB/DANDI metadata (`species` as a binomial, `sex`, `date_of_birth`, and an `arrays` list with each array's name, location, hemisphere, device, and Ripple channel range); the experiment layer adds `experimenter` ("Last, First") and `description`.
+**Merge order** (later layers win): lab, rig, subject, experiment, `extra`, then environment variables, `overrides`, and CLI arguments. The lab layer (`configs/lab.yaml`) owns the `lab:` block (`institution`, `lab`) and is optional: pass it as `lab=` to `load_session_config()` or `--lab` to `hapticore run`. Without it, `config.lab` is `None`. The Control Center loads `lab.yaml` from its configs root when the file exists. The subject layer carries the NWB/DANDI metadata (`species` as a binomial, `sex`, `date_of_birth`, and an `arrays` list with each array's name, location, hemisphere, device, and Ripple channel range); the experiment layer adds `experimenter` ("Last, First") and `description`.
 
 **Session loading** (preferred for real experiments):
 

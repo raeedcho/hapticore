@@ -6,8 +6,6 @@ experiment_name: "center_out_reaching"  # required
 subject:  # required
   subject_id: "monkey_M"  # required
   species: "Macaca mulatta"
-  sex: "M"
-  date_of_birth: 2015-03-01
   arrays:
     - name: "M1"
       location: "primary motor cortex"

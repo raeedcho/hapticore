@@ -1,11 +1,9 @@
 # Example subject configuration
-# Contains subject-specific settings: identity, species, sex, date of birth, implanted arrays
+# Contains subject-specific settings: identity, species, implanted arrays
 
 subject:
   subject_id: "monkey_M"
   species: "Macaca mulatta"
-  sex: "M"
-  date_of_birth: 2015-03-01
   arrays:
     - name: "M1"
       location: "primary motor cortex"

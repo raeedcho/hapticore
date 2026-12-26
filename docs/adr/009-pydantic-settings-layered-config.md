@@ -1,6 +1,6 @@
 # ADR-009: pydantic-settings with layered YAML composition
 
-**Status:** Accepted  
+**Status:** Accepted. ADR-025 adds a lab layer, loaded before the rig layer.
 **Date:** 2026-03-25  
 **Context:** The configuration system used a single flat YAML file per experiment, loaded via `yaml.safe_load()` and validated with `ExperimentConfig(BaseModel).model_validate()`. Every monkey running the same task on the same rig got a separate config file duplicating all hardware settings. A change to a rig's monitor distance or Teensy port required editing every config file referencing that rig. As the lab scales to multiple animals, tasks, and rigs, this duplication becomes a maintenance hazard.
 
@@ -25,6 +25,8 @@ configs/
 ├── task/          # task_class, params, conditions, block structure
 └── *.yaml         # top-level experiment name + any overrides
 ```
+
+> **Amended by ADR-025.** A lab layer, `configs/lab.yaml`, loads before the rig layer and owns the `lab:` block, and `load_session_config()` takes it as an optional `lab` argument. The subject layer's `implant_info` is replaced by a typed `arrays` list. IO.1 implements both. The tree and the consequences below are kept as decided.
 
 ## Rationale
 

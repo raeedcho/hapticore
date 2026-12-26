@@ -1,25 +1,18 @@
 name: Claude Code Review
 
 # Reviews a PR against the issue it closes, AGENTS.md, and the ADRs it touches,
-# and runs a short review/fix loop with claude.yml before your own review:
-#
-#   1. You start it by opening a non-draft PR or marking a draft ready.
-#   2. Claude (Opus) comments inline on blocking problems and posts one summary.
-#      On a PR Claude opened, a summary with blocking problems ends with a
-#      marked @claude fix request, which claude.yml acts on.
-#   3. Claude's fix push starts the next round. The last round, and every round
-#      on a PR you opened yourself, never asks for fixes; it pings you instead.
-#
-# Two independent limits stop the loop: this workflow stops reviewing after
-# MAX_ROUNDS summaries, and claude.yml refuses fix requests beyond its
-# MAX_FIX_REQUESTS. Keep MAX_FIX_REQUESTS = MAX_ROUNDS - 1.
+# and posts inline comments plus one summary. It never asks for fixes itself:
+# when you agree with the blocking items, reply on the PR with
+#   @claude apply the blocking items in the review above
+# and claude.yml makes the changes. To review again afterward, convert the PR
+# to a draft and mark it ready; each review is numbered as the next round.
 #
 # Read-only: no tests, since CI runs those. Don't make this a required status
 # check: the paths-ignore filter would leave docs-only PRs waiting on it forever.
 
 on:
   pull_request:
-    types: [opened, ready_for_review, synchronize]
+    types: [opened, ready_for_review]
     paths-ignore:
       - "docs/**"
       - "**/*.md"
@@ -28,18 +21,12 @@ concurrency:
   group: claude-review-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
-env:
-  MAX_ROUNDS: 3
-
 jobs:
   review:
-    # After you start a review, only Claude's own pushes (its fixes) start new
-    # rounds, so your pushes to a PR don't trigger reviews.
-    if: >-
-      github.event.pull_request.draft == false && (
-        (github.event.action != 'synchronize' && !endsWith(github.actor, '[bot]'))
-        || (github.event.action == 'synchronize' && github.actor == 'claude[bot]')
-      )
+    # Opening a non-draft PR or marking one ready starts a review. Bots can't
+    # trigger it: allowing them would switch off the action's auto mode, and
+    # under Pitt's policy every tool call depends on auto mode.
+    if: github.event.pull_request.draft == false && !endsWith(github.actor, '[bot]')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -58,7 +45,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
-          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
           # Count earlier summaries by their marker, whoever posted them.
           done=$(gh api --paginate "repos/${{ github.repository }}/issues/$PR/comments" \
@@ -66,37 +52,26 @@ jobs:
           round=$((done + 1))
           issues=$(gh pr view "$PR" --json closingIssuesReferences \
             --jq '[.closingIssuesReferences[].number | "#\(.)"] | join(", ")')
-          # Ask for fixes only on Claude's own PRs, and never in the last round.
-          final=false
-          if [ "$round" -ge "$MAX_ROUNDS" ] || [ "$PR_AUTHOR" != "claude[bot]" ]; then
-            final=true
-          fi
           {
             echo "round=$round"
             echo "issues=${issues:-none linked}"
-            echo "final=$final"
           } >> "$GITHUB_OUTPUT"
-          echo "Round $round of $MAX_ROUNDS; closes ${issues:-nothing}; final=$final"
+          echo "Round $round; closes ${issues:-nothing}"
 
       # Pitt's managed settings require Claude Code's Bash sandbox to start,
       # which needs bubblewrap and socat on Linux. Keep in sync with claude.yml.
       - name: Install Claude Code sandbox dependencies
-        if: fromJSON(steps.ctx.outputs.round) <= fromJSON(env.MAX_ROUNDS)
         run: sudo apt-get update && sudo apt-get install -y bubblewrap socat
 
       - name: Review
         id: review
-        if: fromJSON(steps.ctx.outputs.round) <= fromJSON(env.MAX_ROUNDS)
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # Claude's fix pushes start later rounds, so its bot must be allowed.
-          # Name it explicitly; '*' would let any GitHub App trigger this.
-          allowed_bots: "claude[bot]"
           prompt: |
-            Review pull request #${{ github.event.pull_request.number }} in ${{ github.repository }}. This is automated review round ${{ steps.ctx.outputs.round }} of ${{ env.MAX_ROUNDS }}. The PR closes: ${{ steps.ctx.outputs.issues }}.
+            Review pull request #${{ github.event.pull_request.number }} in ${{ github.repository }}. This is review round ${{ steps.ctx.outputs.round }}. The PR closes: ${{ steps.ctx.outputs.issues }}.
 
-            Tools in this run: use Read, Grep, and Glob for files. Run each gh command on its own, with no pipes, `&&`, or `$(...)`. Shell commands run in a sandbox whose network reaches only api.github.com.
+            Tools in this run: use Read, Grep, and Glob for files. Run each gh command on its own, with no pipes, `&&`, or `$(...)`; a gh command only reaches GitHub when it runs alone.
 
             Read first:
             - The PR and its diff: `gh pr view`, `gh pr diff`. Check CI with `gh pr checks`; if checks are still running, say so rather than waiting.
@@ -116,35 +91,36 @@ jobs:
             Comment on each blocking problem that maps to specific lines with mcp__github_inline_comment__create_inline_comment. Then post exactly one summary comment by passing it on standard input with a quoted heredoc, as one command: `gh pr comment ${{ github.event.pull_request.number }} --body-file - <<'EOF'`, then the summary, then a line containing only `EOF`. The summary takes this form, starting with the marker line:
 
             <!-- claude-review round ${{ steps.ctx.outputs.round }} -->
-            ### Claude review, round ${{ steps.ctx.outputs.round }} of ${{ env.MAX_ROUNDS }}: <Changes requested, or Ready for human review>
+            ### Claude review, round ${{ steps.ctx.outputs.round }}: <Changes requested, or Ready for human review>
 
             **Blocking:** a numbered list, each with file:line and the Decision, rule, or bug behind it; or "None."
             **Resolved since the last round:** omit in round 1.
             **Optional:** at most three.
 
-            ${{ steps.ctx.outputs.final == 'true' && 'Never include the fix request in this review. End the summary with the handoff line.' || 'If there are blocking problems, end the summary with the fix request. If there are none, end it with the handoff line.' }}
-
-            The fix request is exactly these two lines:
-            <!-- claude-review:fix-request -->
-            @claude Fix the blocking problems in this review, and nothing else. Run the checks in AGENTS.md, then commit all the fixes in one commit. If you disagree with an item, leave that code unchanged and explain why in your progress comment.
-
-            The handoff line is: @${{ github.repository_owner }} ready for your review.
-          # --permission-mode auto is required while allowed_bots is set. The
-          # action normally runs Claude in auto mode, where a safety review decides
-          # each tool call. allowed_bots makes it fall back to denying any call no
-          # allow rule covers, and Pitt's managed settings (allowManagedPermissionRulesOnly)
-          # make Claude Code ignore this workflow's allow rules, so every call is
-          # denied. That's why every bot-enabled run on 2026-12-25 failed.
+            End the summary with: @${{ github.repository_owner }} ready for your review.
+          # Auto mode is the action's default here (no allowed_bots), and it's
+          # stated anyway: Pitt's managed settings make Claude Code ignore this
+          # workflow's allow rules, so the safety review in auto mode is what
+          # approves each call. The allowlist documents what the review needs.
           claude_args: >-
             --model opus
             --permission-mode auto
             --allowedTools "Read,Grep,Glob,Bash(gh pr view *),Bash(gh pr diff *),Bash(gh pr checks *),Bash(gh pr comment *),Bash(gh issue view *),mcp__github_inline_comment__create_inline_comment"
-          # gh runs inside the sandbox; this opens the sandbox's network to
-          # GitHub's API only. Passed here so it lands in user-level settings.
+          # These gh commands run outside the sandbox, which gives them GitHub's
+          # network. This is how the December plugin-based review posted
+          # successfully; gh inside the sandbox never managed to. An exclusion
+          # matches only a whole command, hence the no-chaining rule above.
+          # Passed here so it lands in user-level settings.
           settings: |
             {
               "sandbox": {
-                "network": {"allowedDomains": ["api.github.com"]}
+                "excludedCommands": [
+                  "gh pr view *",
+                  "gh pr diff *",
+                  "gh pr checks *",
+                  "gh pr comment *",
+                  "gh issue view *"
+                ]
               }
             }
 
@@ -153,7 +129,7 @@ jobs:
       # refused, which is the usual reason; this prints them without needing
       # show_full_output.
       - name: Check that the review posted
-        if: always() && fromJSON(steps.ctx.outputs.round) <= fromJSON(env.MAX_ROUNDS)
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}

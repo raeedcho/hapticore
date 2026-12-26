@@ -109,7 +109,7 @@ def _read_table(
     try:
         for column, kind in schema.items():
             raw[column] = _convert(raw[column], kind)
-    except ValueError as exc:
+    except (ValueError, TypeError) as exc:
         raise FormatMismatchError(f"{path} has a value that can't be parsed: {exc}") from exc
     return raw
 

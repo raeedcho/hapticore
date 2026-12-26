@@ -1,7 +1,7 @@
 """Behavioral data logging to disk.
 
 ``DataLoggerProcess`` subscribes to the ZMQ event bus and haptic state
-stream and writes events (TSV) and haptic state (flat binary) to the
+stream and writes events (TSV) and haptic state (msgpack) to the
 session's behavior/ directory.
 """
 

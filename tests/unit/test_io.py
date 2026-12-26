@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import pkgutil
 import subprocess
 import sys
 import textwrap
@@ -23,6 +24,7 @@ from hapticore.io import (
     load_session,
     read_receipt,
 )
+from hapticore.io.errors import check_supported_version
 
 SESSION_ID = "ses-20260101_001"
 
@@ -206,9 +208,9 @@ def test_incomplete_segment_warns(session_dir: Path) -> None:
 
 def test_io_imports_no_rig_modules(tmp_path: Path) -> None:
     banned = ("PyQt6", "sounddevice", "psychopy", "zmq")
-    modules = sorted(
-        "hapticore.io" + ("" if p.stem == "__init__" else f".{p.stem}")
-        for p in Path(hapticore.io.__file__).parent.glob("*.py")
+    modules = ["hapticore.io"] + sorted(
+        info.name
+        for info in pkgutil.walk_packages(hapticore.io.__path__, prefix="hapticore.io.")
     )
     script = textwrap.dedent(f"""
         import importlib, sys
@@ -232,6 +234,20 @@ def test_io_imports_no_rig_modules(tmp_path: Path) -> None:
         env={**os.environ, "PYTHONPATH": str(Path(hapticore.io.__file__).parents[2])},
     )
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("version", [1.0, "1", True, None])
+def test_non_integer_version_is_unsupported(version: object) -> None:
+    with pytest.raises(UnsupportedFormatError):
+        check_supported_version(version)
+
+
+def test_fractional_integer_cell_is_a_format_mismatch(session_dir: Path) -> None:
+    seg_dir = session_dir / "seg-001"
+    path = next((seg_dir / "behavior").glob("*_events.tsv"))
+    path.write_text(path.read_text().replace("\t12\t", "\t1.5\t", 1))
+    with pytest.raises(FormatMismatchError, match="can't be parsed"):
+        _ = load_segment(seg_dir).events
 
 
 def test_snapshot_loads_from_package() -> None:

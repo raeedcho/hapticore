@@ -26,10 +26,13 @@ def check_supported_version(version: Any) -> int:
     Raises:
         UnsupportedFormatError: naming ``version`` and the supported ones.
     """
-    if isinstance(version, bool) or version not in SUPPORTED_FORMAT_VERSIONS:
+    if (
+        not isinstance(version, int)
+        or isinstance(version, bool)
+        or version not in SUPPORTED_FORMAT_VERSIONS
+    ):
         raise UnsupportedFormatError(
             f"Unsupported data_format_version {version!r}; "
             f"supported versions: {list(SUPPORTED_FORMAT_VERSIONS)}"
         )
-    assert isinstance(version, int)
     return version

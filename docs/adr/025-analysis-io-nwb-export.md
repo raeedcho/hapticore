@@ -18,7 +18,7 @@ The recording contract (RC.1–RC.7) is complete. Format version 1, snapshotted 
 The data spans several clocks:
 - **The host's `CLOCK_MONOTONIC`** stamps every behavior file. On Linux, Python and the haptic server read the same clock; macOS is unverified.
 - **Ripple's 30 kHz clock** stamps the NEV and NSx files.
-- **The Teensy's clock** arrives with the uplink (ADR-023).
+- **The Teensy's clock** arrives with the uplink (ADR-023), which isn't built yet.
 - **Each SpikeGLX stream** brings its own clock once Neuropixels recording is built.
 
 An earlier plan, from March, read native files directly into trialframe DataFrames and treated NWB as an export for sharing only. Three things changed since then:
@@ -53,7 +53,7 @@ trialframe is a pandas library built around a `(trial_id, time, state)` index. I
 
 ### Raw data and versions
 
-9. **Session directories are never modified.** io writes nothing into them, and derived products go wherever the pipeline puts its outputs. The writer stops creating each segment's empty `sync/` directory. That needs no version bump, because no file changes.
+9. **Session directories are never modified.** io writes nothing into them, and derived products go wherever the pipeline puts its outputs. Each segment's empty `sync/` directory no longer has a use. The next change that bumps the format version for its own reasons also stops the writer creating it, so the removal doesn't need a bump of its own.
 10. **Strict versioning.**
     - **Version dispatch:** readers dispatch on `data_format_version` and refuse versions they don't know.
     - **Header checks:** `DATA_FORMAT_VERSION` and the format snapshots move into a leaf package that imports nothing from the rig, as `hapticore/data_format/v{N}.json`. `hapticore.datalog` can't hold them, because its package init imports the logger, and with it zmq. Readers check each file's header against its version's snapshot.
@@ -73,7 +73,7 @@ trialframe is a pandas library built around a `(trial_id, time, state)` index. I
       - It fails loudly when residuals exceed a bound, or when unmatched codes appear away from a segment's edges. The bounds are set in the alignment issue.
     - **Ripple ↔ SpikeGLX (planned):** the codes, which both systems record, give a coarse offset and settle which sync edges match. TPrime's nearest-edge method on the 1 Hz sync edges then does the fine mapping.
     - **Within SpikeGLX (planned):** CatGT and TPrime map every probe and the OneBox onto one reference stream. They run in the sorting pipeline, outside io, and io reads their output tables.
-    - **Teensy ↔ Ripple (ADR-023):** the nearest-edge method on the uplink's sync echoes, with strobe echoes matched to NEV codes.
+    - **Teensy ↔ Ripple (planned, with ADR-023):** the nearest-edge method on the uplink's sync echoes, with strobe echoes matched to NEV codes. Version 1 sessions have no Teensy-stamped data, so they need no Teensy map.
 13. **Precision.** Host-stamped events keep a transport bias of a few tenths of a millisecond after the settle is removed. Anything that has to be precise, such as stimulus onsets, handle edges, and spikes, comes from a hardware clock and is aligned hardware to hardware. One map moves all of those streams onto host time, so their timing relative to each other stays exact.
 
 ### Reading the NEV
@@ -164,7 +164,7 @@ trialframe is a pandas library built around a `(trial_id, time, state)` index. I
 - **The old io placeholder is superseded.** Its plan to write `sync/*_sync_edges.tsv` is retired, and its trialframe loader becomes the NWB-to-trialframe adapter.
 - **ADR-009** gains the lab layer, and its status line records the amendment.
 - **AGENTS.md** gains: "`hapticore.io` never imports rig-only modules (PyQt6, sounddevice, PsychoPy, zmq); a test enforces it." The format-snapshot line moves to the new snapshot path.
-- **Format version.** The config additions need no bump, because the snapshot guard skips the config's interior. Neither does retiring `sync/`, which holds no file.
+- **Format version.** The config additions need no bump, because the snapshot guard skips the config's interior. `sync/` goes with the next bump, as decision 9 says.
 - **The exporter grows with later work:**
   - the uplink adds Teensy maps and `EventsTable`s for its reports;
   - ADR-019 adds `SessionPhase` events;

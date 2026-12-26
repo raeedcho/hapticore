@@ -26,6 +26,8 @@ configs/
 └── *.yaml         # top-level experiment name + any overrides
 ```
 
+> **Amended by ADR-025.** A lab layer, `configs/lab.yaml`, loads before the rig layer and owns the `lab:` block, and `load_session_config()` takes it as an optional `lab` argument. The subject layer's `implant_info` is replaced by a typed `arrays` list. IO.1 implements both. The tree and the consequences below are kept as decided.
+
 ## Rationale
 
 - **Eliminates config duplication across animals and tasks.** A rig's hardware settings are defined once in `configs/rig/<rig name>.yaml`. Subject identity is defined once per animal. Task parameters are defined once per task. Composing them is a single `load_config()` call.

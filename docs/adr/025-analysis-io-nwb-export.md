@@ -6,7 +6,7 @@
 
 ## Context
 
-The recording contract (RC.1–RC.7) is complete. Format version 1, snapshotted in `tests/fixtures/data_format/v1.json`, guarantees:
+The recording contract (RC.1–RC.7) is complete. Format version 1, snapshotted in `hapticore/data_format/v1.json`, guarantees:
 - **Per session:** `notes.tsv` and `session_receipt.json`.
 - **Per segment:**
   - `segment_receipt.json`;

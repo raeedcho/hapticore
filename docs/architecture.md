@@ -213,7 +213,7 @@ See `docs/task_authoring_guide.md` for the full task creation workflow.
 
 ### Timestamp alignment
 
-Offline alignment extracts sync edges from each system (emitted by the Teensy sync hub per ADR-013) and builds pairwise linear time mappings, achieving < 0.1 ms cross-system accuracy. Behavioral event codes (ADR-014) provide additional time anchors. The edge-extraction step is planned but not yet implemented, so each segment's `sync/` directory stays empty for now.
+Host time is the anchor (ADR-025). Every behavior file is stamped on the host's monotonic clock, and the host knows when it wrote each event code to the Teensy. Those codes tie the host clock to each recording system, because each system records the same codes: a robust linear fit per segment maps a recording clock onto host time. Sync edges tie the recording systems to each other: both record the Teensy's 1 Hz sync pulses, and the codes settle which edge is which. The host records no sync edges. The alignment itself isn't built yet; see ADR-025 for the methods.
 
 ### Data directory structure
 
@@ -238,10 +238,12 @@ Offline alignment extracts sync edges from each system (emitted by the Teensy sy
     ├── neural/
     │   ├── ripple/                     # Trellis NEV/NS* files (created when Ripple is configured)
     │   └── spikeglx/                   # SpikeGLX binary files (planned)
-    └── sync/                           # extracted sync edges, *_sync_edges.tsv (planned)
+    └── sync/                           # unused and empty; removed with the next format version (ADR-025)
 ```
 
-Both receipts carry `data_format_version` (`DATA_FORMAT_VERSION` in `hapticore/datalog/__init__.py`, currently 1), `software` (`hapticore_version`, and `git_commit` and `git_dirty`, which are `null` when git or the repository is unavailable), and `clocks`: `start` and `stop` pairs of `monotonic_s` and `utc` read back to back, with `stop` `null` until the receipt is complete. Receipts are written atomically (temporary file, then `os.replace()`). `tests/integration/test_data_format.py` compares the files, TSV headers, and receipt keys of a mock session with `tests/fixtures/data_format/v{N}.json` and fails on any structural change without a version bump.
+Both receipts carry `data_format_version` (`DATA_FORMAT_VERSION` in `hapticore/data_format/__init__.py`, currently 1), `software` (`hapticore_version`, and `git_commit` and `git_dirty`, which are `null` when git or the repository is unavailable), and `clocks`: `start` and `stop` pairs of `monotonic_s` and `utc` read back to back, with `stop` `null` until the receipt is complete. Receipts are written atomically (temporary file, then `os.replace()`). `tests/integration/test_data_format.py` compares the files, TSV headers, and receipt keys of a mock session with `hapticore/data_format/v{N}.json` and fails on any structural change without a version bump.
+
+**Reading sessions.** `hapticore.io` reads a session directory: one reader per TSV, `read_receipt()`, and the lazy `Segment` and `Session` objects (`load_session()`, `load_segment()`). It checks each receipt's `data_format_version` and each TSV header against the snapshot, and needs the `io` extra (pandas). It imports no rig-only modules. See ADR-025 for the layers that follow (clock alignment, NWB export).
 
 `save_dir` must be a local disk: the main process writes `logs/main.log` synchronously on the Control Center's tick thread. Files record `hapticore.*` loggers at DEBUG and all other loggers at WARNING; the console shows INFO and above. Each line carries the UTC time, the process's `time.monotonic()` value, level, process name, logger name, and message. Each file has a single writer (the per-segment `DataLoggerProcess` instances run one after another and append to `data_logger.log`). Logs are not rotated. Output that bypasses Python logging (PsychoPy, Qt, OpenGL drivers, xipppy, the C++ server) is not captured.
 

@@ -39,7 +39,8 @@ from hapticore.core.messaging import EventPublisher
 from hapticore.dashboard import _spawn_ctx
 from hapticore.dashboard.status_dashboard import StatusDashboardProcess
 from hapticore.dashboard.workspace_mirror import WorkspaceMirrorProcess
-from hapticore.datalog import DATA_FORMAT_VERSION, DataLoggerProcess
+from hapticore.data_format import DATA_FORMAT_VERSION
+from hapticore.datalog import DataLoggerProcess
 from hapticore.display import make_display_interface
 from hapticore.haptic import make_haptic_interface
 from hapticore.recording.ripple_process import RippleProcess

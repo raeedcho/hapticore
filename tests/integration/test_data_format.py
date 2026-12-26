@@ -2,7 +2,7 @@
 
 Runs a short mock session, describes what it wrote (file names, TSV headers,
 receipt keys, ``HapticState`` fields), and compares the description with the
-committed snapshot ``tests/fixtures/data_format/v{DATA_FORMAT_VERSION}.json``.
+committed snapshot ``hapticore/data_format/v{DATA_FORMAT_VERSION}.json``.
 
 The snapshot catches structural changes only. A change of meaning that keeps
 the names (a column's units or clock) needs a bump too, and this test can't
@@ -21,14 +21,15 @@ import re
 from pathlib import Path
 from typing import Any
 
+import hapticore.data_format
 from hapticore.core.config import RippleRecordingConfig, load_session_config
 from hapticore.core.messages import HapticState
-from hapticore.datalog import DATA_FORMAT_VERSION
+from hapticore.data_format import DATA_FORMAT_VERSION
 from hapticore.session import SessionManager
 
 ROOT = Path(__file__).parents[2]
 CONFIGS = ROOT / "configs"
-SNAPSHOT_DIR = ROOT / "tests" / "fixtures" / "data_format"
+SNAPSHOT_DIR = Path(hapticore.data_format.__file__).parent
 
 
 def _strip_prefix(name: str, prefix: str) -> str:
@@ -133,7 +134,7 @@ def test_data_format_matches_committed_snapshot(tmp_path: Path) -> None:
         ))
         raise AssertionError(
             "The on-disk session format changed. Bump DATA_FORMAT_VERSION in "
-            "hapticore/datalog/__init__.py, add the new version's snapshot "
-            "under tests/fixtures/data_format/, and update docs/architecture.md "
+            "hapticore/data_format/__init__.py, add the new version's snapshot "
+            "under python/hapticore/data_format/, and update docs/architecture.md "
             "§ Data directory structure. Never edit an existing snapshot.\n" + diff
         )

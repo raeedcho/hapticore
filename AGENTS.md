@@ -47,10 +47,11 @@ The environment is already set up: locally by the human, in Copilot's cloud by .
 - Hardware is accessed through the Protocols in `core/interfaces.py`, built by `make_<role>_interface()` factories. Single-choice subsystems use a `backend:` discriminator; optional ones are `X | None = None`. Recording is the deliberate exception, because several recording systems can be active at once (ADR-015).
 - Invalid configs fail at load time. Constrain numeric fields (`Field(gt=…, le=…)`) or add validators.
 - Tabular outputs are TSV, never CSV.
-- Any change to an on-disk format bumps `DATA_FORMAT_VERSION`, adds that version's snapshot under `tests/fixtures/data_format/`, and updates `docs/architecture.md` § Data directory structure. Never edit an existing snapshot. A change of meaning that keeps the names, such as a column's units or clock, needs a bump too, and the snapshot test can't catch it.
+- Any change to an on-disk format bumps `DATA_FORMAT_VERSION`, adds that version's snapshot under `hapticore/data_format/`, and updates `docs/architecture.md` § Data directory structure. Never edit an existing snapshot. A change of meaning that keeps the names, such as a column's units or clock, needs a bump too, and the snapshot test can't catch it.
 
 ## Python
 
+- `hapticore.io` never imports rig-only modules (PyQt6, sounddevice, PsychoPy, zmq); a test enforces it.
 - Concurrency means separate processes talking over ZeroMQ. Threads are only for small I/O loops, such as `HapticClient`'s heartbeat. Use DEALER/ROUTER sockets, never REQ/REP.
 - Serialize messages with msgpack, not JSON. Convert numpy arrays to lists first.
 - PUB/SUB drops messages sent before a subscriber connects. Wait for the first message before relying on a subscription.

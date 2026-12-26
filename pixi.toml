@@ -40,6 +40,7 @@ hapticore = { path = ".", editable = true }
 
 # Dev tools (not read from pyproject.toml's optional-dependencies)
 [feature.dev.dependencies]
+pandas = ">=2"
 pytest = ">=8.0"
 pytest-benchmark = ">=4.0"
 pytest-timeout = ">=2.0"

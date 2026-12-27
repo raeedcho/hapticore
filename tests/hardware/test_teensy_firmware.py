@@ -82,13 +82,6 @@ def _decode(value: int, byte: EventCodeByte) -> str:
         return f"decode error: {exc}"
 
 
-@pytest.fixture
-def event_code_byte(request: pytest.FixtureRequest) -> EventCodeByte:
-    """The ``--event-code-byte`` option (ADR-020)."""
-    byte: EventCodeByte = request.config.getoption("--event-code-byte")
-    return byte
-
-
 def test_event_code_walking_bits(
     teensy: TeensySerialClient, ripple: DiginRecorder, event_code_byte: EventCodeByte
 ) -> None:

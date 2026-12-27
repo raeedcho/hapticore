@@ -29,6 +29,9 @@ DTYPES = {
     "str": "object",
     "json": "object",
 }
+NEW_REWARD_MS = 150
+NOTE_TEXT = "monkey  distracted\tby noise"
+NOTE_TRIAL = 3
 BEHAVIOR_TABLES = (
     "events", "trials", "params", "display", "fields", "audio", "teensy_commands",
 )
@@ -72,6 +75,11 @@ def session_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
             session.start_recording(active_params=controller.configured_params)
             controller.run()
             session.stop_recording()
+
+            # Between the segments: a queued param edit (applied, and logged to
+            # params.tsv, at the next trial start) and an experimenter note.
+            controller.request_param_updates({"reward_ms": NEW_REWARD_MS})
+            session.add_note(NOTE_TEXT, trial_number=NOTE_TRIAL)
 
             session.trial_manager.clear_stop_request()
             session.start_recording(active_params=controller.configured_params)
@@ -160,3 +168,27 @@ def test_param_specs_match_receipts(session_dir: Path) -> None:
         assert segment.param_specs == {
             e["name"]: e for e in segment.receipt["param_specs"]
         }
+
+
+def test_param_edit_is_in_params_tsv(session_dir: Path) -> None:
+    first, second = load_session(session_dir).segments
+    assert len(first.params) == 0
+    edits = second.params[second.params["param"] == "reward_ms"]
+    assert len(edits) == 1
+    row = edits.iloc[0]
+    # JSON columns hold Python values, not strings.
+    assert row["old_value"] == 100
+    assert row["new_value"] == NEW_REWARD_MS
+    assert isinstance(row["new_value"], int)
+
+
+def test_note_is_in_notes_tsv(session_dir: Path) -> None:
+    notes = load_session(session_dir).notes
+    assert len(notes) == 1
+    row = notes.iloc[0]
+    # The writer replaces tabs with spaces, so they cannot break the TSV.
+    assert row["text"] == "monkey  distracted by noise"
+    assert row["trial_number"] == NOTE_TRIAL
+    assert pd.isna(row["segment"])  # added between segments: not recording
+    assert row["timestamp_s"] > 0
+    assert str(row["time_utc"]).endswith("Z") or "+" in str(row["time_utc"])

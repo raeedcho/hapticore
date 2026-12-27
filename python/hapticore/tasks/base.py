@@ -14,8 +14,14 @@ import time
 import uuid
 from abc import ABC
 from collections.abc import Callable
-from typing import Any, ClassVar
+from typing import Any, ClassVar, cast
 
+from hapticore.core.interfaces import (
+    AudioInterface,
+    DisplayInterface,
+    HapticInterface,
+    SyncInterface,
+)
 from hapticore.core.messages import (
     TOPIC_EVENT,
     Command,
@@ -116,10 +122,10 @@ class BaseTask(ABC):
 
         Stores references as instance attributes for use in callbacks.
         """
-        self.haptic: Any = hardware.get("haptic")
-        self.display: Any = hardware.get("display")
-        self.sync: Any = hardware.get("sync")
-        self.audio: Any = hardware.get("audio")
+        self.haptic = cast(HapticInterface, hardware.get("haptic"))
+        self.display = cast(DisplayInterface, hardware.get("display"))
+        self.sync = cast(SyncInterface, hardware.get("sync"))
+        self.audio = cast(AudioInterface, hardware.get("audio"))
         self.params = dict(params)
         self.event_bus = event_bus
         self.trial_manager = trial_manager

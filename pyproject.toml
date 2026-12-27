@@ -86,12 +86,6 @@ ignore_missing_imports = true
 module = "xipppy"
 ignore_missing_imports = true
 
-[[tool.mypy.overrides]]
-# Known-failing modules. This list only shrinks: never add a module to it.
-# hapticore.core, hapticore.io and hapticore.data_format must stay clean.
-module = []
-ignore_errors = true
-
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 timeout = 300

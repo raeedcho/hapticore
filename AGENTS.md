@@ -20,7 +20,6 @@ The environment is already set up: locally by the human, in Copilot's cloud by .
 | Firmware | from `firmware/teensy/`: `pixi run -- pio run -e teensy41`, then `pixi run -- pio test -e native` |
 | End-to-end on mocks | `pixi run hapticore run --rig configs/rig/ci.yaml --subject configs/subject/example_subject.yaml --experiment configs/experiments/center_out.yaml --fast` |
 
-- Modules on the `ignore_errors` list in `pyproject.toml` aren't type-clean yet. Never add a module to it.
 - After changing C++ code, rebuild with `pixi run mock-cpp` before running the integration tests. `test_cross_language.py` and `test_haptic_server_lifecycle.py` skip, rather than fail, when no binary exists under `cpp/haptic_server/build/dev-mock/` or `build/ci/`.
 - To change dependencies, edit `pixi.toml` or `pyproject.toml`, run `pixi install`, and commit the updated `pixi.lock`. CI fails on a stale lockfile.
 - The C++ server links the system libzmq (apt or Homebrew). Don't add zeromq to `pixi.toml`.

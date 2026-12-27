@@ -116,10 +116,10 @@ class BaseTask(ABC):
 
         Stores references as instance attributes for use in callbacks.
         """
-        self.haptic = hardware.get("haptic")
-        self.display = hardware.get("display")
-        self.sync = hardware.get("sync")
-        self.audio = hardware.get("audio")
+        self.haptic: Any = hardware.get("haptic")
+        self.display: Any = hardware.get("display")
+        self.sync: Any = hardware.get("sync")
+        self.audio: Any = hardware.get("audio")
         self.params = dict(params)
         self.event_bus = event_bus
         self.trial_manager = trial_manager
@@ -193,7 +193,7 @@ class BaseTask(ABC):
     @staticmethod
     def distance(a: list[float], b: list[float]) -> float:
         """Euclidean distance between two 3D points."""
-        return sum((ai - bi) ** 2 for ai, bi in zip(a, b, strict=True)) ** 0.5
+        return float(sum((ai - bi) ** 2 for ai, bi in zip(a, b, strict=True)) ** 0.5)
 
     @property
     def background_fields(self) -> list[dict[str, Any]]:

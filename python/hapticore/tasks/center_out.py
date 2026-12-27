@@ -284,7 +284,9 @@ class CenterOutTask(BaseTask):
 
     def _in_target(self, pos: list[float]) -> bool:
         target = self.current_condition["target_position"]
-        return self._planar_distance(pos, (target[0], target[1])) < self.params["target_radius"]
+        return bool(
+            self._planar_distance(pos, (target[0], target[1])) < self.params["target_radius"]
+        )
 
     def _show(
         self, stim_id: str, position: Any, radius: float, color: list[float],

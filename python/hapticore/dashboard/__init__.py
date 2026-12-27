@@ -7,8 +7,8 @@ have a QApplication when launched via ``hapticore gui``).
 
 import multiprocessing
 import multiprocessing.synchronize
+from multiprocessing.context import SpawnProcess as SpawnProcess
 
 _spawn_ctx = multiprocessing.get_context("spawn")
 
-# Typed aliases so subclasses don't need per-line type: ignore comments.
-SpawnProcess: type[multiprocessing.Process] = _spawn_ctx.Process  # type: ignore[assignment]
+# Re-exported so subclasses can use the spawn-context Process as a base class.

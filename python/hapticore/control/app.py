@@ -8,6 +8,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 from types import TracebackType
+from typing import cast
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QCloseEvent
@@ -19,6 +20,7 @@ from PyQt6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QScrollArea,
+    QScrollBar,
     QSplitter,
     QToolButton,
     QVBoxLayout,
@@ -132,7 +134,7 @@ class ControlCenterWindow(QMainWindow):
         # the vertical scrollbar (showing or not) and the frame.
         left_width = (
             container.minimumSizeHint().width()
-            + self.left_scroll.verticalScrollBar().sizeHint().width()
+            + cast(QScrollBar, self.left_scroll.verticalScrollBar()).sizeHint().width()
             + 2 * self.left_scroll.frameWidth()
         )
         self.left_scroll.setMinimumWidth(left_width)

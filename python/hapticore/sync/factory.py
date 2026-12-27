@@ -15,8 +15,9 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import cast
 
-from hapticore.core.config import SyncConfig, ZMQConfig
+from hapticore.core.config import SyncConfig, TeensyConfig, ZMQConfig
 from hapticore.core.interfaces import SyncInterface
 from hapticore.core.messaging import EventPublisher
 
@@ -94,7 +95,7 @@ def make_sync_interface(
                     raise RuntimeError(
                         f"SyncProcess died during startup "
                         f"(exit code: {proc.exitcode}). Check that the "
-                        f"Teensy is connected at {cfg.teensy.port}."
+                        f"Teensy is connected at {cast(TeensyConfig, cfg.teensy).port}."
                     )
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:

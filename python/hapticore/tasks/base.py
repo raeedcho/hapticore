@@ -14,8 +14,14 @@ import time
 import uuid
 from abc import ABC
 from collections.abc import Callable
-from typing import Any, ClassVar
+from typing import Any, ClassVar, cast
 
+from hapticore.core.interfaces import (
+    AudioInterface,
+    DisplayInterface,
+    HapticInterface,
+    SyncInterface,
+)
 from hapticore.core.messages import (
     TOPIC_EVENT,
     Command,
@@ -116,10 +122,10 @@ class BaseTask(ABC):
 
         Stores references as instance attributes for use in callbacks.
         """
-        self.haptic = hardware.get("haptic")
-        self.display = hardware.get("display")
-        self.sync = hardware.get("sync")
-        self.audio = hardware.get("audio")
+        self.haptic = cast(HapticInterface, hardware.get("haptic"))
+        self.display = cast(DisplayInterface, hardware.get("display"))
+        self.sync = cast(SyncInterface, hardware.get("sync"))
+        self.audio = cast(AudioInterface, hardware.get("audio"))
         self.params = dict(params)
         self.event_bus = event_bus
         self.trial_manager = trial_manager
@@ -193,7 +199,7 @@ class BaseTask(ABC):
     @staticmethod
     def distance(a: list[float], b: list[float]) -> float:
         """Euclidean distance between two 3D points."""
-        return sum((ai - bi) ** 2 for ai, bi in zip(a, b, strict=True)) ** 0.5
+        return float(sum((ai - bi) ** 2 for ai, bi in zip(a, b, strict=True)) ** 0.5)
 
     @property
     def background_fields(self) -> list[dict[str, Any]]:

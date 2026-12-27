@@ -41,6 +41,7 @@ hapticore = { path = ".", editable = true }
 # Dev tools (not read from pyproject.toml's optional-dependencies)
 [feature.dev.dependencies]
 pandas = ">=2"
+pandas-stubs = "*"
 pytest = ">=8.0"
 pytest-benchmark = ">=4.0"
 pytest-timeout = ">=2.0"
@@ -61,7 +62,7 @@ check-xipppy = { cmd = "python -c \"import xipppy; print(f'''xipppy {xipppy.get_
 generate-audio-assets = "python scripts/generate_audio_assets.py"
 
 lint = "ruff check python/"
-typecheck = "mypy python/hapticore/core/ --strict"
+typecheck = "mypy python/hapticore"
 test-unit = "pytest tests/unit/ -v"
 test-integration = "pytest tests/integration/ -v"
 test-hardware = "pytest tests/hardware/ -m hardware -v"

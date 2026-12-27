@@ -346,7 +346,7 @@ class CupTask(BaseTask):
 
     def _in_target(self, x: float, target_x: float) -> bool:
         """Check if x-position is within the target's horizontal bounds."""
-        return abs(x - target_x) < self.params["target_half_width"]
+        return bool(abs(x - target_x) < self.params["target_half_width"])
 
     def _end_trial(self) -> None:
         """Clean up visuals, reset field, start ITI timer."""
@@ -368,7 +368,7 @@ class CupTask(BaseTask):
             return field_state  # bare cart_pendulum field
         for child in field_state.get("children", []):
             if "spilled" in child:
-                return child
+                return dict(child)
         return {}
 
     def _freeze_spill(self, cart_pendulum_state: dict[str, Any]) -> None:

@@ -30,6 +30,7 @@ dev = [
     "ruff>=0.4",
     "mypy>=1.10",
     "types-PyYAML>=6.0",
+    "pandas-stubs",
     "pygraphviz>=1.11",
 ]
 
@@ -79,6 +80,10 @@ ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 module = "psychopy.*"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "xipppy"
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

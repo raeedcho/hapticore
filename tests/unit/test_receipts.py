@@ -18,7 +18,7 @@ from hapticore.core.config import (
     SyncConfig,
     TaskConfig,
 )
-from hapticore.datalog import DATA_FORMAT_VERSION
+from hapticore.data_format import DATA_FORMAT_VERSION
 from hapticore.session import SessionManager
 from hapticore.session import receipt_io
 

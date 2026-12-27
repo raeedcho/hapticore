@@ -178,6 +178,7 @@ class TestLayeredMerge:
         assert config.experiment_name == "test_experiment"
         assert config.subject.subject_id == "test_monkey"
         assert config.task.task_class == "hapticore.tasks.center_out.CenterOutTask"
+        assert config.haptic.dhd is not None
         assert config.haptic.dhd.force_limit_n == 15.0
         assert config.sync.backend == "mock"
         assert config.sync.teensy is None
@@ -192,6 +193,7 @@ class TestLayeredMerge:
         )
         assert config.subject.subject_id == "fallback_monkey"
         assert config.subject.species == "Macaca mulatta"  # default
+        assert config.haptic.dhd is not None
         assert config.haptic.dhd.force_limit_n == 15.0
 
     def test_later_file_wins(self) -> None:
@@ -203,6 +205,7 @@ class TestLayeredMerge:
             FIXTURES_DIR / "experiment.yaml",
             CONFIGS_DIR / "example_flat_config.yaml",  # sets force_limit_n=20.0
         )
+        assert config.haptic.dhd is not None
         assert config.haptic.dhd.force_limit_n == 20.0  # example_flat_config overrides rig's 15.0
 
     def test_deep_merge_preserves_other_fields(self) -> None:
@@ -218,8 +221,10 @@ class TestLayeredMerge:
             FIXTURES_DIR / "experiment.yaml",
         )
         # From rig.yaml
+        assert config.haptic.dhd is not None
         assert config.haptic.dhd.force_limit_n == 15.0
         # From task_with_haptic_override.yaml
+        assert config.haptic.dhd is not None
         assert config.haptic.dhd.publish_rate_hz == 500.0
 
     def test_layered_loading_from_configs_dir(self) -> None:
@@ -250,6 +255,7 @@ class TestEnvVarOverride:
         """HAPTICORE_ env vars override YAML values."""
         monkeypatch.setenv("HAPTICORE_HAPTIC__DHD__FORCE_LIMIT_N", "15.0")
         config = load_config(CONFIGS_DIR / "example_flat_config.yaml")
+        assert config.haptic.dhd is not None
         assert config.haptic.dhd.force_limit_n == 15.0
 
     def test_env_nested_delimiter(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -264,7 +270,9 @@ class TestEnvVarOverride:
         """Setting one nested env var preserves other nested defaults."""
         monkeypatch.setenv("HAPTICORE_HAPTIC__DHD__FORCE_LIMIT_N", "10.0")
         config = load_config(CONFIGS_DIR / "example_flat_config.yaml")
+        assert config.haptic.dhd is not None
         assert config.haptic.dhd.force_limit_n == 10.0
+        assert config.haptic.dhd is not None
         assert config.haptic.dhd.publish_rate_hz == 200.0  # preserved from YAML
 
 
@@ -311,6 +319,7 @@ class TestCliOverride:
             CONFIGS_DIR / "example_flat_config.yaml",
             cli_parse_args=["--haptic.dhd.force_limit_n=30.0"],
         )
+        assert config.haptic.dhd is not None
         assert config.haptic.dhd.force_limit_n == 30.0
 
     def test_cli_overrides_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -320,6 +329,7 @@ class TestCliOverride:
             CONFIGS_DIR / "example_flat_config.yaml",
             cli_parse_args=["--haptic.dhd.force_limit_n=30.0"],
         )
+        assert config.haptic.dhd is not None
         assert config.haptic.dhd.force_limit_n == 30.0
 
 

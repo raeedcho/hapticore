@@ -8,6 +8,7 @@ from typing import Any
 
 import zmq
 
+from hapticore.core.messages import HapticState
 from hapticore.core.messaging import EventPublisher, make_ipc_address
 from hapticore.display.mock import MockDisplay
 from hapticore.audio.mock import MockAudio
@@ -16,6 +17,12 @@ from hapticore.sync.mock import MockSync
 from hapticore.tasks.controller import TaskController
 from hapticore.tasks.cup_task import CupTask
 from hapticore.tasks.trial_manager import TrialManager
+
+
+def _latest(haptic: MockHapticInterface) -> HapticState:
+    state = haptic.get_latest_state()
+    assert state is not None
+    return state
 
 
 def _setup_cup_task(
@@ -29,7 +36,7 @@ def _setup_cup_task(
     start_trial: bool = True,
 ) -> tuple[
     CupTask, TaskController, MockHapticInterface, MockSync,
-    MockDisplay, EventPublisher, TrialManager, zmq.Context,
+    MockDisplay, EventPublisher, TrialManager, zmq.Context[Any],
 ]:
     """Create a fully wired CupTask with mock hardware."""
     task = CupTask()
@@ -76,7 +83,7 @@ def _setup_cup_task(
         if condition is not None:
             task.trial_number = trial_manager.current_trial
             task.on_trial_start(condition)
-            task.trigger("trial_begin")  # type: ignore[attr-defined]
+            task.trigger("trial_begin")
 
     return task, controller, haptic, sync, display, publisher, trial_manager, ctx
 
@@ -116,7 +123,7 @@ class TestCupTaskCorrectSequence:
 
             # Move cursor to left target
             haptic.set_position([-0.06, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
+            task.check_triggers(_latest(haptic))
             assert task.state == "hold_left"
 
             # Wait for hold timer → preview
@@ -135,7 +142,7 @@ class TestCupTaskCorrectSequence:
 
             # Move to right target
             haptic.set_position([0.06, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
+            task.check_triggers(_latest(haptic))
             assert task.state == "hold_right"
 
             # Wait for hold timer → success
@@ -178,7 +185,7 @@ class TestCupTaskCompositeFields:
         try:
             # Navigate to preview
             haptic.set_position([-0.06, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
+            task.check_triggers(_latest(haptic))
             time.sleep(0.01)
             expired = task.timer.check()
             for name in expired:
@@ -204,7 +211,7 @@ class TestCupTaskCompositeFields:
         try:
             # Navigate to reach
             haptic.set_position([-0.06, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
+            task.check_triggers(_latest(haptic))
             time.sleep(0.01)
             for name in task.timer.check():
                 task.trigger(name)
@@ -232,7 +239,7 @@ class TestCupTaskCompositeFields:
         try:
             # Navigate to success
             haptic.set_position([-0.06, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
+            task.check_triggers(_latest(haptic))
             time.sleep(0.01)
             for name in task.timer.check():
                 task.trigger(name)
@@ -242,7 +249,7 @@ class TestCupTaskCompositeFields:
             assert task.state == "reach"
 
             haptic.set_position([0.06, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
+            task.check_triggers(_latest(haptic))
             time.sleep(0.01)
             for name in task.timer.check():
                 task.trigger(name)
@@ -265,7 +272,7 @@ class TestCupTaskSpillDuringReach:
         try:
             # Navigate to reach
             haptic.set_position([-0.06, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
+            task.check_triggers(_latest(haptic))
             time.sleep(0.01)
             for name in task.timer.check():
                 task.trigger(name)
@@ -276,7 +283,7 @@ class TestCupTaskSpillDuringReach:
 
             # Set spilled state and trigger check
             haptic._field_state = {"spilled": True}
-            task.check_triggers(haptic.get_latest_state())
+            task.check_triggers(_latest(haptic))
             assert task.state == "spill"
 
             # Wait for spill_timeout to elapse
@@ -302,7 +309,7 @@ class TestCupTaskSpillDuringReach:
         try:
             # Navigate to reach
             haptic.set_position([-0.06, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
+            task.check_triggers(_latest(haptic))
             time.sleep(0.01)
             for name in task.timer.check():
                 task.trigger(name)
@@ -320,7 +327,7 @@ class TestCupTaskSpillDuringReach:
                     {"in_bounds": True},
                 ]
             }
-            task.check_triggers(haptic.get_latest_state())
+            task.check_triggers(_latest(haptic))
             assert task.state == "spill"
         finally:
             controller.teardown()
@@ -336,7 +343,7 @@ class TestCupTaskSpillDuringHoldRight:
         try:
             # Navigate to hold_right
             haptic.set_position([-0.06, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
+            task.check_triggers(_latest(haptic))
             time.sleep(0.01)
             for name in task.timer.check():
                 task.trigger(name)
@@ -346,12 +353,12 @@ class TestCupTaskSpillDuringHoldRight:
             assert task.state == "reach"
 
             haptic.set_position([0.06, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
+            task.check_triggers(_latest(haptic))
             assert task.state == "hold_right"
 
             # Now spill
             haptic._field_state = {"spilled": True}
-            task.check_triggers(haptic.get_latest_state())
+            task.check_triggers(_latest(haptic))
             assert task.state == "spill"
         finally:
             controller.teardown()
@@ -367,7 +374,7 @@ class TestCupTaskTimeout:
         try:
             # Navigate to reach
             haptic.set_position([-0.06, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
+            task.check_triggers(_latest(haptic))
             time.sleep(0.01)
             for name in task.timer.check():
                 task.trigger(name)
@@ -403,7 +410,7 @@ class TestCupTaskBrokeHold:
 
             # Move to left target
             haptic.set_position([-0.06, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
+            task.check_triggers(_latest(haptic))
             assert task.state == "hold_left"
 
             # Verify hold_complete timer is active
@@ -411,7 +418,7 @@ class TestCupTaskBrokeHold:
 
             # Move away during hold
             haptic.set_position([0.1, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
+            task.check_triggers(_latest(haptic))
             assert task.state == "move_to_left"
 
             # Verify timer was cancelled
@@ -428,7 +435,7 @@ class TestCupTaskBrokeHold:
         try:
             # Navigate to hold_right
             haptic.set_position([-0.06, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
+            task.check_triggers(_latest(haptic))
             time.sleep(0.01)
             for name in task.timer.check():
                 task.trigger(name)
@@ -438,7 +445,7 @@ class TestCupTaskBrokeHold:
             assert task.state == "reach"
 
             haptic.set_position([0.06, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
+            task.check_triggers(_latest(haptic))
             assert task.state == "hold_right"
 
             # Verify hold_complete timer is active
@@ -446,7 +453,7 @@ class TestCupTaskBrokeHold:
 
             # Move away from right target
             haptic.set_position([0.1, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
+            task.check_triggers(_latest(haptic))
             assert task.state == "reach"
 
             # Verify timer was cancelled
@@ -468,7 +475,7 @@ class TestCupTaskPreviewVisuals:
         try:
             # Navigate to preview
             haptic.set_position([lx, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
+            task.check_triggers(_latest(haptic))
             time.sleep(0.01)
             for name in task.timer.check():
                 task.trigger(name)
@@ -507,7 +514,7 @@ class TestCupTaskSpillPriority:
         try:
             # Navigate to reach
             haptic.set_position([-0.06, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
+            task.check_triggers(_latest(haptic))
             time.sleep(0.01)
             for name in task.timer.check():
                 task.trigger(name)
@@ -519,7 +526,7 @@ class TestCupTaskSpillPriority:
             # Position inside right target AND spilled
             haptic.set_position([0.06, 0.0, 0.0])
             haptic._field_state = {"spilled": True}
-            task.check_triggers(haptic.get_latest_state())
+            task.check_triggers(_latest(haptic))
 
             # Should go to spill, not hold_right
             assert task.state == "spill"
@@ -537,7 +544,7 @@ class TestCupTaskClearVisuals:
         try:
             # Navigate to success
             haptic.set_position([-0.06, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
+            task.check_triggers(_latest(haptic))
             time.sleep(0.01)
             for name in task.timer.check():
                 task.trigger(name)
@@ -547,7 +554,7 @@ class TestCupTaskClearVisuals:
             assert task.state == "reach"
 
             haptic.set_position([0.06, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
+            task.check_triggers(_latest(haptic))
             time.sleep(0.01)
             for name in task.timer.check():
                 task.trigger(name)
@@ -574,7 +581,7 @@ class TestCupTaskSpillTimeout:
         try:
             # Navigate to reach
             haptic.set_position([-0.06, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
+            task.check_triggers(_latest(haptic))
             time.sleep(0.01)
             for name in task.timer.check():
                 task.trigger(name)
@@ -585,7 +592,7 @@ class TestCupTaskSpillTimeout:
 
             # Trigger spill
             haptic._field_state = {"spilled": True}
-            task.check_triggers(haptic.get_latest_state())
+            task.check_triggers(_latest(haptic))
             assert task.state == "spill"
 
             # Wait for spill_timeout → spill_end
@@ -617,7 +624,7 @@ class TestCupTaskSpillTimeout:
         try:
             # Navigate to reach then spill
             haptic.set_position([-0.06, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
+            task.check_triggers(_latest(haptic))
             time.sleep(0.01)
             for name in task.timer.check():
                 task.trigger(name)
@@ -627,7 +634,7 @@ class TestCupTaskSpillTimeout:
             assert task.state == "reach"
 
             haptic._field_state = {"spilled": True}
-            task.check_triggers(haptic.get_latest_state())
+            task.check_triggers(_latest(haptic))
             assert task.state == "spill"
 
             # Visuals should still be visible during spill timeout
@@ -653,7 +660,7 @@ class TestCupTaskFreezeSpill:
         try:
             # Navigate to reach
             haptic.set_position([-0.06, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
+            task.check_triggers(_latest(haptic))
             time.sleep(0.01)
             for name in task.timer.check():
                 task.trigger(name)
@@ -664,7 +671,7 @@ class TestCupTaskFreezeSpill:
 
             # Spill with cup at a known X position
             haptic._field_state = {"spilled": True, "cup_x": 0.02}
-            task.check_triggers(haptic.get_latest_state())
+            task.check_triggers(_latest(haptic))
             assert task.state == "spill"
 
             # Verify the spring_damper is centered at the cup's position
@@ -687,7 +694,7 @@ class TestCupTaskFreezeSpill:
         try:
             # Navigate to reach
             haptic.set_position([-0.06, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
+            task.check_triggers(_latest(haptic))
             time.sleep(0.01)
             for name in task.timer.check():
                 task.trigger(name)
@@ -699,7 +706,7 @@ class TestCupTaskFreezeSpill:
 
             # Spill
             haptic._field_state = {"spilled": True}
-            task.check_triggers(haptic.get_latest_state())
+            task.check_triggers(_latest(haptic))
             assert task.state == "spill"
 
             # reach timeout should be cancelled, only spill_timeout active
@@ -765,7 +772,7 @@ class TestCupTaskSpillColor:
         try:
             # Navigate to reach
             haptic.set_position([-0.06, 0.0, 0.0])
-            task.check_triggers(haptic.get_latest_state())
+            task.check_triggers(_latest(haptic))
             time.sleep(0.01)
             for name in task.timer.check():
                 task.trigger(name)
@@ -776,7 +783,7 @@ class TestCupTaskSpillColor:
 
             # Trigger spill
             haptic._field_state = {"spilled": True, "cup_x": 0.0}
-            task.check_triggers(haptic.get_latest_state())
+            task.check_triggers(_latest(haptic))
             assert task.state == "spill"
 
             # Verify update_scene was called with spill color on __ball

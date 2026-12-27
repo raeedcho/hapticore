@@ -192,7 +192,7 @@ class TestMakeSyncInterface:
     def test_invalid_backend_raises(
         self, publisher: EventPublisher,
     ) -> None:
-        cfg = SyncConfig.model_construct(backend="weird")  # type: ignore[arg-type]
+        cfg = SyncConfig.model_construct(backend="weird")
         with pytest.raises(ValueError, match="Unknown sync backend"):
             with make_sync_interface(cfg, ZMQConfig(), publisher=publisher):
                 pass

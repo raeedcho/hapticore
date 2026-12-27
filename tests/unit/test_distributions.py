@@ -359,7 +359,7 @@ class TestModels:
     def test_frozen(self) -> None:
         dist = Uniform(low=0.0, high=1.0)
         with pytest.raises(ValidationError):
-            dist.low = 0.5  # type: ignore[misc]
+            dist.low = 0.5
 
     def test_parse_returns_matching_model(self) -> None:
         assert isinstance(

@@ -10,6 +10,7 @@ from hapticore.core.messages import (
     TOPIC_EVENT,
     TOPIC_STATE,
     Command,
+    CommandResponse,
     HapticState,
     serialize,
 )
@@ -142,7 +143,7 @@ class TestCommandClientServer:
         # Send and poll in interleaved fashion
         import threading
 
-        response_holder: list[object] = []
+        response_holder: list[CommandResponse] = []
 
         def send_cmd() -> None:
             resp = client.send_command(cmd, timeout_ms=2000)
@@ -161,10 +162,9 @@ class TestCommandClientServer:
 
         assert len(response_holder) == 1
         resp = response_holder[0]
-        assert isinstance(resp, object)
         assert hasattr(resp, "success")
-        assert resp.success is True  # type: ignore[union-attr]
-        assert resp.result["echoed"]["value"] == 42  # type: ignore[union-attr]
+        assert resp.success is True
+        assert resp.result["echoed"]["value"] == 42
 
         client.close()
         server.close()
@@ -196,7 +196,7 @@ class TestCommandClientServer:
 
         import threading
 
-        response_holder: list[object] = []
+        response_holder: list[CommandResponse] = []
 
         def send_cmd() -> None:
             resp = client.send_command(cmd, timeout_ms=2000)
@@ -214,8 +214,9 @@ class TestCommandClientServer:
 
         assert len(response_holder) == 1
         resp = response_holder[0]
-        assert resp.success is False  # type: ignore[union-attr]
-        assert "Unknown method" in resp.error  # type: ignore[union-attr]
+        assert resp.success is False
+        assert resp.error is not None
+        assert "Unknown method" in resp.error
 
         client.close()
         server.close()

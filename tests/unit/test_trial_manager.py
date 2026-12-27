@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from hapticore.tasks.trial_manager import TrialManager
 
 
 class TestTrialManager:
-    def _make_conditions(self, n: int = 4) -> list[dict]:
+    def _make_conditions(self, n: int = 4) -> list[dict[str, Any]]:
         return [{"target_id": i, "position": [i * 0.02, 0]} for i in range(n)]
 
     def test_basic_construction(self) -> None:
@@ -212,7 +214,7 @@ class TestTrialManager:
 class TestTrialManagerInfiniteSession:
     """Tests for open-ended sessions (num_blocks=None)."""
 
-    def _make_conditions(self, n: int = 4) -> list[dict]:
+    def _make_conditions(self, n: int = 4) -> list[dict[str, Any]]:
         return [{"target_id": i} for i in range(n)]
 
     def test_construction_with_none_num_blocks(self) -> None:
@@ -262,7 +264,7 @@ class TestTrialManagerInfiniteSession:
 class TestTrialManagerRequestStop:
     """Tests for graceful-stop behaviour."""
 
-    def _make_conditions(self, n: int = 4) -> list[dict]:
+    def _make_conditions(self, n: int = 4) -> list[dict[str, Any]]:
         return [{"target_id": i} for i in range(n)]
 
     def _make_tm(self, num_blocks: int | None = 4) -> TrialManager:
@@ -428,7 +430,7 @@ class TestTrialManagerRequestStop:
 class TestTrialManagerProperties:
     """Tests for read-only properties."""
 
-    def _make_conditions(self, n: int = 4) -> list[dict]:
+    def _make_conditions(self, n: int = 4) -> list[dict[str, Any]]:
         return [{"target_id": i} for i in range(n)]
 
     def test_is_open_ended_true(self) -> None:

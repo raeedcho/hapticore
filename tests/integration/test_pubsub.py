@@ -3,25 +3,27 @@
 from __future__ import annotations
 
 import multiprocessing
+import multiprocessing.synchronize
 import sys
 import time
+from typing import Any
 
 import pytest
 
 from hapticore.core.messages import (
     TOPIC_STATE,
     HapticState,
-    deserialize,
     serialize,
 )
 from hapticore.core.messaging import EventBus, make_ipc_address
+from tests.typed_messages import deserialize
 
 
 def _publisher_process(
     address: str,
     num_messages: int,
-    ready_event: multiprocessing.Event,  # type: ignore[type-arg]
-    done_event: multiprocessing.Event,  # type: ignore[type-arg]
+    ready_event: multiprocessing.synchronize.Event,
+    done_event: multiprocessing.synchronize.Event,
 ) -> None:
     """Publish num_messages at approximately 1 kHz."""
     bus = EventBus(address)
@@ -58,9 +60,9 @@ def _publisher_process(
 def _subscriber_process(
     address: str,
     result_queue: multiprocessing.Queue,  # type: ignore[type-arg]
-    ready_event: multiprocessing.Event,  # type: ignore[type-arg]
-    pub_ready: multiprocessing.Event,  # type: ignore[type-arg]
-    done_event: multiprocessing.Event,  # type: ignore[type-arg]
+    ready_event: multiprocessing.synchronize.Event,
+    pub_ready: multiprocessing.synchronize.Event,
+    done_event: multiprocessing.synchronize.Event,
     max_wait_s: float = 60.0,
 ) -> None:
     """Subscribe and count received messages, measuring latency."""
@@ -113,8 +115,8 @@ class TestPubSubIntegration:
         pub_done = multiprocessing.Event()
         sub1_ready = multiprocessing.Event()
         sub2_ready = multiprocessing.Event()
-        q1: multiprocessing.Queue[dict[str, object]] = multiprocessing.Queue()
-        q2: multiprocessing.Queue[dict[str, object]] = multiprocessing.Queue()
+        q1: multiprocessing.Queue[dict[str, Any]] = multiprocessing.Queue()
+        q2: multiprocessing.Queue[dict[str, Any]] = multiprocessing.Queue()
 
         # Start subscribers first, then publisher
         sub1 = multiprocessing.Process(
@@ -163,7 +165,7 @@ class TestPubSubIntegration:
             # Latency check: median should be < 1 ms (relaxed for CI)
             latencies1 = r1["latencies"]
             if latencies1:
-                sorted_lat = sorted(latencies1)  # type: ignore[arg-type]
+                sorted_lat = sorted(latencies1)
                 median_lat = sorted_lat[len(sorted_lat) // 2]
                 # Relaxed to 10ms for CI environments
                 assert median_lat < 0.01, f"Median latency {median_lat*1000:.2f}ms exceeds 10ms"
@@ -183,8 +185,8 @@ class TestPubSubIntegration:
         pub_done = multiprocessing.Event()
         sub1_ready = multiprocessing.Event()
         sub2_ready = multiprocessing.Event()
-        q1: multiprocessing.Queue[dict[str, object]] = multiprocessing.Queue()
-        q2: multiprocessing.Queue[dict[str, object]] = multiprocessing.Queue()
+        q1: multiprocessing.Queue[dict[str, Any]] = multiprocessing.Queue()
+        q2: multiprocessing.Queue[dict[str, Any]] = multiprocessing.Queue()
 
         sub1 = multiprocessing.Process(
             target=_subscriber_process, args=(address, q1, sub1_ready, pub_ready, pub_done)
@@ -222,7 +224,7 @@ class TestPubSubIntegration:
         for label, result in [("Sub1", r1), ("Sub2", r2)]:
             latencies = result["latencies"]
             if latencies:
-                sorted_lat = sorted(latencies)  # type: ignore[arg-type]
+                sorted_lat = sorted(latencies)
                 median_lat = sorted_lat[len(sorted_lat) // 2]
                 assert median_lat < 0.001, (
                     f"{label} median latency {median_lat * 1000:.2f}ms exceeds 1ms"

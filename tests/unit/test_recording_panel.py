@@ -182,7 +182,9 @@ class TestRecordingPanel:
         panel.set_session(mock_session, mock_controller)
         panel._update_segment_list()
         assert panel._segment_list.count() == 2
-        first_text = panel._segment_list.item(0).text()
+        first_item = panel._segment_list.item(0)
+        assert first_item is not None
+        first_text = first_item.text()
         assert "seg-001" in first_text
         assert "0" in first_text
         assert "50" in first_text

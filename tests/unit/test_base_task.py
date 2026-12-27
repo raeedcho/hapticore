@@ -68,7 +68,7 @@ class TestParamSpec:
     @pytest.mark.parametrize(
         "bounds", [{}, {"min": 0.0}, {"max": 1.0}]
     )
-    def test_randomizable_requires_min_and_max(self, bounds: dict[str, float]) -> None:
+    def test_randomizable_requires_min_and_max(self, bounds: dict[str, Any]) -> None:
         with pytest.raises(ValueError, match="min and max"):
             ParamSpec(type=float, default=0.5, randomizable=True, **bounds)
 

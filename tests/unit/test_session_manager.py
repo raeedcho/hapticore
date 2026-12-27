@@ -19,7 +19,7 @@ import datetime
 import json
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import msgpack
@@ -153,6 +153,7 @@ class TestSessionDirectory:
             mgr = SessionManager(ripple_config)
             mgr.start()
             try:
+                assert mgr.session_dir is not None
                 # start() no longer creates neural/ripple — verify absent
                 assert not (mgr.session_dir / "neural" / "ripple").exists()
                 # start_recording() creates it in the segment directory
@@ -224,7 +225,7 @@ class TestRecordingLifecycle:
         timeout_ms: int = 2000,
     ) -> list[dict[str, Any]]:
         """Receive `count` TOPIC_SESSION messages."""
-        messages = []
+        messages: list[dict[str, Any]] = []
         poller = zmq.Poller()
         poller.register(sub, zmq.POLLIN)
         deadline = time.monotonic() + timeout_ms / 1000.0
@@ -243,7 +244,7 @@ class TestRecordingLifecycle:
     ) -> None:
         mgr = SessionManager(minimal_config)
         mgr.start()
-        pub_address = mgr.publisher._socket.last_endpoint.decode()
+        pub_address = cast(bytes, mgr.publisher._socket.last_endpoint).decode()
         sub_ctx, sub = self._make_sub(pub_address)
         time.sleep(0.05)  # slow-joiner
         try:
@@ -264,7 +265,7 @@ class TestRecordingLifecycle:
     ) -> None:
         mgr = SessionManager(minimal_config)
         mgr.start()
-        pub_address = mgr.publisher._socket.last_endpoint.decode()
+        pub_address = cast(bytes, mgr.publisher._socket.last_endpoint).decode()
         sub_ctx, sub = self._make_sub(pub_address)
         time.sleep(0.05)
         try:
@@ -362,7 +363,7 @@ class TestRecordingLifecycle:
     ) -> None:
         mgr = SessionManager(minimal_config)
         mgr.start()
-        pub_address = mgr.publisher._socket.last_endpoint.decode()
+        pub_address = cast(bytes, mgr.publisher._socket.last_endpoint).decode()
         sub_ctx, sub = self._make_sub(pub_address)
         time.sleep(0.05)
         try:

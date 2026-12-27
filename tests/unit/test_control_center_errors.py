@@ -147,7 +147,7 @@ class TestExcepthook:
         hook = make_excepthook(window)
         with (
             patch.object(QApplication, "quit"),
-            patch.object(app_module.signal, "signal") as sig_mock,
+            patch.object(signal, "signal") as sig_mock,
         ):
             calls.attach_mock(sig_mock, "signal")
             hook(*_raise_at_site(exc))  # type: ignore[arg-type]

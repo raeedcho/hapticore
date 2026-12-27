@@ -12,12 +12,13 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import cast
 
 import pytest
 
 pytest.importorskip("PyQt6.QtWidgets", exc_type=ImportError)
 
-from PyQt6.QtWidgets import QApplication, QComboBox, QTreeWidget  # noqa: E402
+from PyQt6.QtWidgets import QApplication, QComboBox, QTreeWidget, QTreeWidgetItem  # noqa: E402
 
 from hapticore.control.config_panel import ConfigPanel, _populate_tree  # noqa: E402
 
@@ -35,7 +36,13 @@ def qapp() -> QApplication:
     app = QApplication.instance()
     if app is None:
         app = QApplication([])
-    return app
+    return cast(QApplication, app)
+
+
+def _item(item: QTreeWidgetItem | None) -> QTreeWidgetItem:
+    """Narrow an item returned by a QTreeWidget accessor (None if out of range)."""
+    assert item is not None
+    return item
 
 
 # ---------------------------------------------------------------------------
@@ -50,9 +57,9 @@ class TestPopulateTree:
         tree.setColumnCount(2)
         _populate_tree(tree, {"name": "monkey", "age": 5})
         assert tree.topLevelItemCount() == 2
-        keys = {tree.topLevelItem(i).text(0) for i in range(2)}
+        keys = {_item(tree.topLevelItem(i)).text(0) for i in range(2)}
         assert keys == {"name", "age"}
-        values = {tree.topLevelItem(i).text(1) for i in range(2)}
+        values = {_item(tree.topLevelItem(i)).text(1) for i in range(2)}
         assert values == {"monkey", "5"}
 
     def test_nested_dict_produces_parent_and_children(self, qapp: QApplication) -> None:
@@ -61,10 +68,10 @@ class TestPopulateTree:
         tree.setColumnCount(2)
         _populate_tree(tree, {"subject": {"subject_id": "monkey1", "species": "macaque"}})
         assert tree.topLevelItemCount() == 1
-        parent = tree.topLevelItem(0)
+        parent = _item(tree.topLevelItem(0))
         assert parent.text(0) == "subject"
         assert parent.childCount() == 2
-        child_keys = {parent.child(i).text(0) for i in range(2)}
+        child_keys = {_item(parent.child(i)).text(0) for i in range(2)}
         assert child_keys == {"subject_id", "species"}
 
     def test_list_produces_indexed_children(self, qapp: QApplication) -> None:
@@ -73,13 +80,13 @@ class TestPopulateTree:
         tree.setColumnCount(2)
         _populate_tree(tree, {"items": ["a", "b", "c"]})
         assert tree.topLevelItemCount() == 1
-        parent = tree.topLevelItem(0)
+        parent = _item(tree.topLevelItem(0))
         assert parent.text(0) == "items"
         assert parent.childCount() == 3
-        assert parent.child(0).text(0) == "[0]"
-        assert parent.child(0).text(1) == "a"
-        assert parent.child(2).text(0) == "[2]"
-        assert parent.child(2).text(1) == "c"
+        assert _item(parent.child(0)).text(0) == "[0]"
+        assert _item(parent.child(0)).text(1) == "a"
+        assert _item(parent.child(2)).text(0) == "[2]"
+        assert _item(parent.child(2)).text(1) == "c"
 
 
 # ---------------------------------------------------------------------------
@@ -156,7 +163,7 @@ class TestConfigPanelValidation:
         assert panel.validated_config is None
         # Tree should show an error item
         assert panel._config_tree.topLevelItemCount() == 1
-        assert panel._config_tree.topLevelItem(0).text(0) == "Error"
+        assert _item(panel._config_tree.topLevelItem(0)).text(0) == "Error"
 
     def test_validate_emits_signal_on_success(self, qapp: QApplication) -> None:
         """Connect a list.append to config_validated, validate, assert list is non-empty."""

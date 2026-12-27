@@ -128,7 +128,7 @@ class TestTeensySerialClient:
         )
         client.open()
         assert isinstance(client._serial, _FakeSerial)
-        return client, client._serial  # type: ignore[return-value]
+        return client, client._serial
 
     def test_open_uses_injected_module(self) -> None:
         client, fake = self._make_client()
@@ -475,7 +475,7 @@ class TestSyncProcessHandlers:
 
     def _make_client_and_protocol(
         self,
-    ) -> tuple[object, object]:
+    ) -> tuple[Any, Any]:
         from hapticore.sync import protocol as proto
         from hapticore.sync.teensy_serial import TeensySerialClient
 
@@ -496,7 +496,7 @@ class TestSyncProcessHandlers:
         client, proto = self._make_client_and_protocol()
         msg = {"action": "send_event_code", "code": 77}
         proc._handle_sync_command(client, _FakePublisher(), proto, msg)
-        assert client._serial.writes == [b"E77\n"]  # type: ignore[union-attr]
+        assert client._serial.writes == [b"E77\n"]
 
     def test_handle_sync_command_reward(self) -> None:
         from hapticore.sync.sync_process import SyncProcess
@@ -506,7 +506,7 @@ class TestSyncProcessHandlers:
         client, proto = self._make_client_and_protocol()
         msg = {"action": "deliver_reward", "duration_ms": 150}
         proc._handle_sync_command(client, _FakePublisher(), proto, msg)
-        assert client._serial.writes == [b"R150\n"]  # type: ignore[union-attr]
+        assert client._serial.writes == [b"R150\n"]
 
     def test_handle_sync_command_camera_rate(self) -> None:
         from hapticore.sync.sync_process import SyncProcess
@@ -516,7 +516,7 @@ class TestSyncProcessHandlers:
         client, proto = self._make_client_and_protocol()
         msg = {"action": "set_camera_trigger_rate", "rate_hz": 60.0}
         proc._handle_sync_command(client, _FakePublisher(), proto, msg)
-        assert client._serial.writes == [b"C60\n"]  # type: ignore[union-attr]
+        assert client._serial.writes == [b"C60\n"]
 
     def test_handle_session_control_start_sync(self) -> None:
         from hapticore.sync.sync_process import SyncProcess
@@ -527,7 +527,7 @@ class TestSyncProcessHandlers:
 
         msg = {"__msg_type__": "SessionControl", "action": "start_sync"}
         proc._handle_session_control(client, _FakePublisher(), proto, msg)
-        assert client._serial.writes == [b"S1\n"]  # type: ignore[union-attr]
+        assert client._serial.writes == [b"S1\n"]
 
     def test_handle_session_control_stop_sync(self) -> None:
         from hapticore.sync.sync_process import SyncProcess
@@ -538,7 +538,7 @@ class TestSyncProcessHandlers:
 
         msg = {"__msg_type__": "SessionControl", "action": "stop_sync"}
         proc._handle_session_control(client, _FakePublisher(), proto, msg)
-        assert client._serial.writes == [b"S0\n"]  # type: ignore[union-attr]
+        assert client._serial.writes == [b"S0\n"]
 
     def test_handle_session_control_start_camera_trigger(self) -> None:
         from hapticore.sync.sync_process import SyncProcess
@@ -549,7 +549,7 @@ class TestSyncProcessHandlers:
 
         msg = {"__msg_type__": "SessionControl", "action": "start_camera_trigger"}
         proc._handle_session_control(client, _FakePublisher(), proto, msg)
-        assert client._serial.writes == [b"C60\n", b"T1\n"]  # type: ignore[union-attr]
+        assert client._serial.writes == [b"C60\n", b"T1\n"]
 
     def test_handle_session_control_start_camera_trigger_configured_rate(self) -> None:
         from hapticore.core.config import SyncConfig, ZMQConfig
@@ -562,7 +562,7 @@ class TestSyncProcessHandlers:
 
         msg = {"__msg_type__": "SessionControl", "action": "start_camera_trigger"}
         proc._handle_session_control(client, _FakePublisher(), proto, msg)
-        assert client._serial.writes == [b"C120\n", b"T1\n"]  # type: ignore[union-attr]
+        assert client._serial.writes == [b"C120\n", b"T1\n"]
 
     def test_handle_session_control_stop_camera_trigger(self) -> None:
         from hapticore.sync.sync_process import SyncProcess
@@ -573,7 +573,7 @@ class TestSyncProcessHandlers:
 
         msg = {"__msg_type__": "SessionControl", "action": "stop_camera_trigger"}
         proc._handle_session_control(client, _FakePublisher(), proto, msg)
-        assert client._serial.writes == [b"T0\n"]  # type: ignore[union-attr]
+        assert client._serial.writes == [b"T0\n"]
 
     def test_handle_session_control_ignores_recording_actions(self) -> None:
         from hapticore.sync.sync_process import SyncProcess
@@ -586,7 +586,7 @@ class TestSyncProcessHandlers:
             msg = {"__msg_type__": "SessionControl", "action": action}
             proc._handle_session_control(client, _FakePublisher(), proto, msg)
 
-        assert client._serial.writes == []  # type: ignore[union-attr]
+        assert client._serial.writes == []
 
     def test_handle_session_control_ignores_non_session_control(self) -> None:
         from hapticore.sync.sync_process import SyncProcess
@@ -597,7 +597,7 @@ class TestSyncProcessHandlers:
 
         msg = {"__msg_type__": "HapticState", "action": "start_sync"}
         proc._handle_session_control(client, _FakePublisher(), proto, msg)
-        assert client._serial.writes == []  # type: ignore[union-attr]
+        assert client._serial.writes == []
 
 
 class TestSyncProcessConstruction:

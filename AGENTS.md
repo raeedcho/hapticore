@@ -13,7 +13,7 @@ The environment is already set up: locally by the human, in Copilot's cloud by .
 | Check | Command |
 |---|---|
 | Lint | `pixi run lint` (ruff on `python/`) |
-| Types | `pixi run typecheck` (mypy `--strict`, all of `python/hapticore`) |
+| Types | `pixi run typecheck` (mypy: `--strict` on `python/hapticore`, lenient on `tests/`) |
 | Python tests | `pixi run test` (unit + integration); while iterating, `pixi run pytest tests/unit/test_x.py -q` |
 | C++ (mock) | `pixi run mock-cpp` (build and test the `dev-mock` preset) |
 | Display (Linux) | `QT_QPA_PLATFORM=offscreen xvfb-run -a -s "-screen 0 1920x1080x24" pixi run test-display` |

@@ -518,5 +518,5 @@ class TestRippleRecordingConfigDefaults:
         from hapticore.core.config import RecordingConfig
 
         for val in ("session", "block", "trial"):
-            cfg = RecordingConfig(granularity=val)  # type: ignore[arg-type]
+            cfg = RecordingConfig(granularity=val)
             assert cfg.granularity == val

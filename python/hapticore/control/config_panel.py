@@ -207,8 +207,10 @@ class ConfigPanel(QWidget):
             self._validated_config = None
             return
 
+        lab_path = self._configs_root / "lab.yaml"
         try:
             config = load_session_config(
+                lab=lab_path if lab_path.is_file() else None,
                 rig=rig_path,
                 subject=subject_path,
                 experiment=experiment_path,

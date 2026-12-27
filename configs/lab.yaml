@@ -1,0 +1,4 @@
+# Lab identity: one file per installation, merged before every other layer
+lab:
+  institution: "University of Pittsburgh"
+  lab: "SMILE"

@@ -212,11 +212,16 @@ Subject-specific overrides (e.g., different hold durations for a new animal) go 
 # configs/subject/monkey_a.yaml
 subject:
   subject_id: "monkey_A"
-  species: "macaque"
-  implant_info:
-    array_type: "utah"
-    hemisphere: "left"
-    area: "M1"
+  species: "Macaca mulatta"
+  sex: "M"
+  date_of_birth: 2015-03-01
+  arrays:
+    - name: "M1"
+      location: "primary motor cortex"
+      hemisphere: "left"
+      device: "Blackrock Utah array, 96 channels"
+      first_channel: 1
+      n_channels: 96
 ```
 
 Compose them at load time with `load_config()`:

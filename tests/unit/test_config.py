@@ -148,7 +148,7 @@ class TestDefaults:
 
     def test_subject_species_default(self) -> None:
         config = SubjectConfig(subject_id="test")
-        assert config.species == "macaque"
+        assert config.species == "Macaca mulatta"
 
     def test_display_screen_default_is_zero(self) -> None:
         from hapticore.core.config import DisplayConfig
@@ -191,7 +191,7 @@ class TestLayeredMerge:
             overrides={"subject": {"subject_id": "fallback_monkey"}},
         )
         assert config.subject.subject_id == "fallback_monkey"
-        assert config.subject.species == "macaque"  # default
+        assert config.subject.species == "Macaca mulatta"  # default
         assert config.haptic.dhd.force_limit_n == 15.0
 
     def test_later_file_wins(self) -> None:
@@ -297,6 +297,7 @@ class TestSerializationCompatibility:
         expected_keys = {
             "experiment_name", "subject", "haptic", "display",
             "recording", "task", "sync", "zmq", "dashboard", "audio",
+            "experimenter", "description", "lab",
         }
         assert set(dumped.keys()) == expected_keys
 

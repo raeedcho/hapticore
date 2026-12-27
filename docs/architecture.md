@@ -269,18 +269,21 @@ The configuration system uses `pydantic-settings` for layered composition from m
 
 ```
 configs/
+├── lab.yaml               # institution, lab (one per installation)
 ├── rig/
 │   ├── rig2.yaml          # real Rig 2 hardware (delta.3, two monitors)
 │   ├── ci.yaml            # mock-everything for automated testing
 │   └── dev-mouse.yaml     # mouse-driven haptic for laptop development
 ├── subject/
-│   └── example_subject.yaml  # subject_id, species, implant_info
+│   └── example_subject.yaml  # subject_id, species, sex, date_of_birth, arrays
 └── experiments/
     ├── center_out.yaml       # experiment_name, task_class, params, conditions
     └── cup_task.yaml         # experiment_name, task_class, params, conditions
 ```
 
 Each layer file contains only the keys it owns. Deep merge combines them.
+
+**Merge order** (later layers win): lab, rig, subject, experiment, `extra`, then environment variables, `overrides`, and CLI arguments. The lab layer (`configs/lab.yaml`) owns the `lab:` block (`institution`, `lab`) and is optional: pass it as `lab=` to `load_session_config()` or `--lab` to `hapticore run`. Without it, `config.lab` is `None`. The Control Center loads `lab.yaml` from its configs root when the file exists. The subject layer carries the NWB/DANDI metadata (`species` as a binomial, `sex`, `date_of_birth`, and an `arrays` list with each array's name, location, hemisphere, device, and Ripple channel range); the experiment layer adds `experimenter` ("Last, First") and `description`.
 
 **Session loading** (preferred for real experiments):
 

@@ -131,7 +131,7 @@ def _graph_task(args: argparse.Namespace) -> None:
     try:
         # Ensure graphviz plugins are registered (needed for conda/pixi installs)
         subprocess.run(["dot", "-c"], capture_output=True)
-        task.get_graph().draw(output, prog="dot")  # type: ignore[attr-defined]
+        task.get_graph().draw(output, prog="dot")
         print(f"State machine diagram saved to: {output}")
     except Exception as e:
         print(f"Error generating diagram: {e}", file=sys.stderr)

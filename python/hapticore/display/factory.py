@@ -15,7 +15,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import msgpack
 import zmq
@@ -90,7 +90,7 @@ def _wait_for_display_ready(
                 _topic, payload = sub.recv_multipart()
                 if msgpack.unpackb(payload, raw=False).get("__msg_type__") != "DisplayFlip":
                     continue  # heartbeat or other message type
-                flip = deserialize(payload, DisplayFlip)
+                flip = cast(DisplayFlip, deserialize(payload, DisplayFlip))
                 if any(
                     isinstance(c, dict) and c.get("action") == "clear"
                     for c in flip.changes

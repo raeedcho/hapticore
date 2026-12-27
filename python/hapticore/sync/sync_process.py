@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 import multiprocessing
+import multiprocessing.synchronize
 import signal
 import time
 from pathlib import Path
@@ -67,7 +68,7 @@ class SyncProcess(multiprocessing.Process):
         zmq_config: ZMQConfig,
         *,
         serial_module: ModuleType | None = None,
-        ready_event: multiprocessing.Event | None = None,
+        ready_event: multiprocessing.synchronize.Event | None = None,
         log_dir: Path | None = None,
     ) -> None:
         super().__init__(name="SyncProcess", daemon=True)

@@ -150,7 +150,7 @@ class StatusDashboardProcess(SpawnProcess):
         num_blocks: int | None,
         num_conditions: int,
         *,
-        ready_event: multiprocessing.Event | None = None,  # type: ignore[type-arg]
+        ready_event: multiprocessing.synchronize.Event | None = None,
         log_dir: Path | None = None,
     ) -> None:
         super().__init__(name="StatusDashboardProcess", daemon=True)

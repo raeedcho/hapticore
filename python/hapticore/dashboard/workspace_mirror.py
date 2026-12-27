@@ -10,6 +10,7 @@ import collections
 import logging
 import math
 import multiprocessing
+import multiprocessing.synchronize
 import os
 import signal
 import sys
@@ -54,7 +55,7 @@ class WorkspaceMirrorProcess(SpawnProcess):
         display_config: DisplayConfig,
         zmq_config: ZMQConfig,
         *,
-        ready_event: multiprocessing.Event | None = None,  # type: ignore[type-arg]
+        ready_event: multiprocessing.synchronize.Event | None = None,
         headless: bool = False,
         log_dir: Path | None = None,
     ) -> None:

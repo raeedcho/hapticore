@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import multiprocessing
+import multiprocessing.synchronize
 import signal
 import time
 from pathlib import Path
@@ -124,8 +125,8 @@ class DataLoggerProcess(multiprocessing.Process):
         session_id: str,
         zmq_config: ZMQConfig,
         *,
-        ready_event: multiprocessing.Event | None = None,  # type: ignore[type-arg]
-        subscribed_event: multiprocessing.Event | None = None,  # type: ignore[type-arg]
+        ready_event: multiprocessing.synchronize.Event | None = None,
+        subscribed_event: multiprocessing.synchronize.Event | None = None,
         log_dir: Path | None = None,
         display_expected: bool = False,
         sync_expected: bool = False,
@@ -139,7 +140,7 @@ class DataLoggerProcess(multiprocessing.Process):
         self._zmq_config = zmq_config
         self._ready_event = ready_event
         self._subscribed_event = subscribed_event
-        self._shutdown: multiprocessing.Event = multiprocessing.Event()  # type: ignore[type-arg]
+        self._shutdown: multiprocessing.synchronize.Event = multiprocessing.Event()
 
     def request_shutdown(self) -> None:
         """Signal the process to exit cleanly."""

@@ -14,6 +14,7 @@ import datetime
 import logging
 import multiprocessing
 import multiprocessing.queues
+import multiprocessing.synchronize
 import random
 import re
 import secrets
@@ -942,8 +943,8 @@ class SessionManager:
         # Stop any leftover DataLoggerProcess from a previous segment
         self._stop_data_logger()
 
-        ready_event: multiprocessing.Event = multiprocessing.Event()  # type: ignore[type-arg]
-        subscribed_event: multiprocessing.Event = multiprocessing.Event()  # type: ignore[type-arg]
+        ready_event: multiprocessing.synchronize.Event = multiprocessing.Event()
+        subscribed_event: multiprocessing.synchronize.Event = multiprocessing.Event()
         proc = DataLoggerProcess(
             session_dir=segment_dir,
             session_id=file_prefix,

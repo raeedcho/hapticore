@@ -20,6 +20,10 @@ class IncompleteSegmentWarning(UserWarning):
     """A segment's receipt says ``complete: false``; it loaded anyway."""
 
 
+class TruncatedStreamWarning(UserWarning):
+    """``haptic.msgpack`` ends in a partial map; the complete samples loaded."""
+
+
 def check_supported_version(version: Any) -> int:
     """Return ``version`` if the readers support it.
 

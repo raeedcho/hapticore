@@ -208,3 +208,111 @@ class TestNonFiniteCliArgs:
         )
         assert result.returncode != 0
         assert flag in result.stderr
+
+
+class TestHapticStreamRoundTrip:
+    """The real server's stream, logged by a real DataLoggerProcess, reads back."""
+
+    def test_composite_stream_reads_into_a_frame(self, tmp_path: Path) -> None:
+        import multiprocessing
+
+        import numpy as np
+        import zmq
+
+        from hapticore.core.config import ZMQConfig
+        from hapticore.core.messages import (
+            TOPIC_EVENT,
+            TOPIC_SESSION,
+            SessionControl,
+            TrialEvent,
+            serialize,
+        )
+        from hapticore.core.messaging import EventPublisher
+        from hapticore.datalog import DataLoggerProcess
+        from hapticore.io import read_haptic
+
+        assert _SERVER_BINARY is not None  # guaranteed by pytestmark
+        cfg = _make_cfg(_SERVER_BINARY)
+        base = _make_zmq_cfg()
+        zmq_cfg = ZMQConfig(
+            haptic_state_address=base.haptic_state_address,
+            haptic_command_address=base.haptic_command_address,
+            event_pub_address=make_ipc_address("intg_haptic_events"),
+        )
+        (tmp_path / "behavior").mkdir()
+        ready = multiprocessing.Event()
+        ctx = zmq.Context()
+        control = EventPublisher(ctx, zmq_cfg.event_pub_address)
+        logger = DataLoggerProcess(tmp_path, "s", zmq_cfg, ready_event=ready)
+        try:
+            with make_haptic_interface(cfg, zmq_cfg) as haptic:
+                assert isinstance(haptic, HapticClient)
+                logger.start()
+                assert ready.wait(10.0), "logger did not become ready"
+                # ``ready`` only means the SUB sockets connected. Republish a probe
+                # until it is logged, so the subscription is known to have reached
+                # the publisher before stop_recording is sent.
+                probe = serialize(TrialEvent(
+                    timestamp=0.5, event_name="probe", event_code=0,
+                    trial_number=0, data={},
+                ))
+                events_tsv = tmp_path / "behavior" / "s_events.tsv"
+                deadline = time.monotonic() + 15.0
+                while not (events_tsv.exists() and "probe" in events_tsv.read_text()):
+                    assert time.monotonic() < deadline, "logger never received the probe"
+                    control.publish(TOPIC_EVENT, probe)
+                    time.sleep(0.02)
+                # The cup task's shape: a channel background plus a cart-pendulum.
+                response = haptic.send_command(Command(
+                    command_id="cup-1",
+                    method="set_force_field",
+                    params={
+                        "type": "composite",
+                        "params": {"fields": [
+                            {"type": "channel", "params": {
+                                "axes": [1, 2], "center": [0.0, 0.0, 0.0],
+                                "stiffness": 500.0, "damping": 5.0,
+                            }},
+                            {"type": "cart_pendulum", "params": {
+                                "pendulum_length": 0.3, "ball_mass": 0.1, "cup_mass": 0.5,
+                                "coupling_stiffness": 500.0, "coupling_damping": 5.0,
+                                "angular_damping": 0.01, "spill_threshold": 0.8,
+                                "initial_phi": 0.0,
+                            }},
+                        ]},
+                    },
+                ))
+                assert response.success, response.error
+                time.sleep(0.5)
+            control.publish(TOPIC_SESSION, serialize(
+                SessionControl(timestamp=0.0, action="stop_recording", params={}),
+            ))
+            logger.join(15.0)
+            assert not logger.is_alive()
+        finally:
+            logger.request_shutdown()
+            logger.join(5.0)
+            if logger.is_alive():
+                logger.terminate()
+            control.close()
+            ctx.term()
+
+        df = read_haptic(tmp_path / "behavior" / "s_haptic.msgpack")
+        assert list(df.columns[:12]) == [
+            "timestamp", "sequence", "position_x", "position_y", "position_z",
+            "velocity_x", "velocity_y", "velocity_z", "force_x", "force_y", "force_z",
+            "active_field",
+        ]
+        assert len(df) > 10
+        assert df["sequence"].dtype == "int64"
+        assert (np.diff(df["sequence"].to_numpy()) > 0).all()
+        composite = df[df["active_field"] == "composite"]
+        assert len(composite) > 0, "no composite samples were logged"
+        phi = df["field_state.children.1.phi"]
+        assert phi.dtype == "float64"
+        assert phi.notna().sum() == len(composite)
+        for name in ("phi_dot", "cup_x", "ball_x", "ball_y", "coupling_stretch"):
+            assert df[f"field_state.children.1.{name}"].dtype == "float64", name
+        assert df["field_state.children.1.spilled"].dtype == "boolean"
+        # The stateless channel child adds no column.
+        assert not any(c.startswith("field_state.children.0") for c in df.columns)

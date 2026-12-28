@@ -14,8 +14,10 @@ from hapticore.io.errors import (
     SUPPORTED_FORMAT_VERSIONS,
     FormatMismatchError,
     IncompleteSegmentWarning,
+    TruncatedStreamWarning,
     UnsupportedFormatError,
 )
+from hapticore.io.haptic import read_haptic
 from hapticore.io.receipts import read_receipt
 from hapticore.io.session import Segment, Session
 from hapticore.io.tables import (
@@ -46,6 +48,7 @@ __all__ = [
     "IncompleteSegmentWarning",
     "Segment",
     "Session",
+    "TruncatedStreamWarning",
     "UnsupportedFormatError",
     "load_segment",
     "load_session",
@@ -53,6 +56,7 @@ __all__ = [
     "read_display",
     "read_events",
     "read_fields",
+    "read_haptic",
     "read_notes",
     "read_params",
     "read_receipt",

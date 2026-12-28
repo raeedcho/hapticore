@@ -19,6 +19,7 @@ from hapticore.io.errors import (
     IncompleteSegmentWarning,
     check_supported_version,
 )
+from hapticore.io.haptic import read_haptic
 from hapticore.io.receipts import read_receipt
 from hapticore.io.tables import (
     read_audio,
@@ -137,6 +138,22 @@ class Segment:
         if len(matches) > 1:
             raise FormatMismatchError(f"Several files match {name}.tsv in {behavior}: {matches}")
         return matches[0]
+
+    @cached_property
+    def haptic(self) -> pd.DataFrame:
+        """The haptic state stream from ``behavior/*_haptic.msgpack``; see ``read_haptic``."""
+        behavior = self.path / "behavior"
+        matches = sorted(behavior.glob("*_haptic.msgpack")) if behavior.is_dir() else []
+        if not matches:
+            raise FormatMismatchError(
+                f"Missing file: no haptic.msgpack under {behavior} (format version "
+                f"{self.data_format_version} lists behavior/haptic.msgpack)"
+            )
+        if len(matches) > 1:
+            raise FormatMismatchError(
+                f"Several files match haptic.msgpack in {behavior}: {matches}"
+            )
+        return read_haptic(matches[0], data_format_version=self.data_format_version)
 
     @cached_property
     def events(self) -> pd.DataFrame:

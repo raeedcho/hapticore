@@ -27,7 +27,10 @@ jobs:
     # Opening a non-draft PR or marking one ready starts a review. Bots can't
     # trigger it: allowing them would switch off the action's auto mode, and
     # under Pitt's policy every tool call depends on auto mode.
-    if: github.event.pull_request.draft == false && !endsWith(github.actor, '[bot]')
+    if: >-
+      github.event.pull_request.draft == false
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && !endsWith(github.actor, '[bot]')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

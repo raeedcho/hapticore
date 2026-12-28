@@ -262,7 +262,7 @@ def test_version_1_recording_has_no_param_specs(session_dir: Path) -> None:
 
 
 def test_version_2_param_specs_are_keyed_by_name(session_dir: Path) -> None:
-    entries = [
+    entries: list[dict[str, object]] = [
         {"name": "a_param", "type": "float", "unit": "s", "description": "A",
          "min": 0.0, "max": 1.0, "randomizable": True, "editable": True},
         {"name": "b_param", "type": "int", "unit": "", "description": "",

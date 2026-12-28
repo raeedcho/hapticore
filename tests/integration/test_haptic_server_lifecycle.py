@@ -220,7 +220,13 @@ class TestHapticStreamRoundTrip:
         import zmq
 
         from hapticore.core.config import ZMQConfig
-        from hapticore.core.messages import TOPIC_SESSION, SessionControl, serialize
+        from hapticore.core.messages import (
+            TOPIC_EVENT,
+            TOPIC_SESSION,
+            SessionControl,
+            TrialEvent,
+            serialize,
+        )
         from hapticore.core.messaging import EventPublisher
         from hapticore.datalog import DataLoggerProcess
         from hapticore.io import read_haptic
@@ -243,6 +249,19 @@ class TestHapticStreamRoundTrip:
                 assert isinstance(haptic, HapticClient)
                 logger.start()
                 assert ready.wait(10.0), "logger did not become ready"
+                # ``ready`` only means the SUB sockets connected. Republish a probe
+                # until it is logged, so the subscription is known to have reached
+                # the publisher before stop_recording is sent.
+                probe = serialize(TrialEvent(
+                    timestamp=0.5, event_name="probe", event_code=0,
+                    trial_number=0, data={},
+                ))
+                events_tsv = tmp_path / "behavior" / "s_events.tsv"
+                deadline = time.monotonic() + 15.0
+                while not (events_tsv.exists() and "probe" in events_tsv.read_text()):
+                    assert time.monotonic() < deadline, "logger never received the probe"
+                    control.publish(TOPIC_EVENT, probe)
+                    time.sleep(0.02)
                 # The cup task's shape: a channel background plus a cart-pendulum.
                 response = haptic.send_command(Command(
                     command_id="cup-1",

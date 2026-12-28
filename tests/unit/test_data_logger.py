@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from unittest.mock import MagicMock, patch
 
 import msgpack
@@ -272,7 +272,7 @@ class TestSessionManagerDataLoggerIntegration:
         ("backend", "expected"), [("mock", False), ("psychopy", True)],
     )
     def test_display_expected_flag_follows_display_backend(
-        self, tmp_path: Path, backend: str, expected: bool,
+        self, tmp_path: Path, backend: Literal["mock", "psychopy"], expected: bool,
     ) -> None:
         from hapticore.session import SessionManager
 
@@ -301,7 +301,7 @@ class TestSessionManagerDataLoggerIntegration:
         ("backend", "expected"), [("mock", False), ("teensy", True)],
     )
     def test_sync_expected_flag_follows_sync_backend(
-        self, tmp_path: Path, backend: str, expected: bool,
+        self, tmp_path: Path, backend: Literal["mock", "teensy"], expected: bool,
     ) -> None:
         from hapticore.core.config import SyncConfig
         from hapticore.session import SessionManager

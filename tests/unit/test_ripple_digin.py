@@ -36,15 +36,23 @@ from tests.hardware.ripple_digin import (
 # ---------------------------------------------------------------------------
 
 
+_Int = int | np.integer[Any]
+
+
+def _approx(value: float) -> Any:
+    """``pytest.approx`` typed as Any so it can stand in for a float field."""
+    return pytest.approx(value)
+
+
 def _packet(
-    timestamp: int,
-    reason: int,
+    timestamp: _Int,
+    reason: _Int,
     *,
-    sma1: int = 0,
-    sma2: int = 0,
-    sma3: int = 0,
-    sma4: int = 0,
-    parallel: int = 0,
+    sma1: _Int = 0,
+    sma2: _Int = 0,
+    sma3: _Int = 0,
+    sma4: _Int = 0,
+    parallel: _Int = 0,
 ) -> SimpleNamespace:
     """A stand-in for ``xipppy.SegmentEventPacket`` (timestamp in 30 kHz ticks)."""
     return SimpleNamespace(
@@ -401,7 +409,7 @@ def test_sma_pulses_pairs_each_rise_with_next_fall() -> None:
 
 def test_sma_pulses_ignores_leading_fall() -> None:
     events = [_packet(5, 8, sma3=0), _packet(_T, 8, sma3=1), _packet(_T + 30, 8, sma3=0)]
-    assert sma_pulses(events, 3) == [Pulse(rise_s=1.0, width_s=pytest.approx(1e-3))]
+    assert sma_pulses(events, 3) == [Pulse(rise_s=1.0, width_s=_approx(1e-3))]
 
 
 def test_sma_pulses_trailing_rise_has_no_width() -> None:
@@ -415,7 +423,7 @@ def test_sma_pulses_two_rises_in_a_row_leave_first_without_width() -> None:
     events = [_packet(_T, 2, sma1=1), _packet(2 * _T, 2, sma1=1), _packet(3 * _T, 2, sma1=0)]
     assert sma_pulses(events, 1) == [
         Pulse(rise_s=1.0, width_s=None),
-        Pulse(rise_s=2.0, width_s=pytest.approx(1.0)),
+        Pulse(rise_s=2.0, width_s=_approx(1.0)),
     ]
 
 
@@ -427,9 +435,9 @@ def test_sma_pulses_ignores_other_inputs() -> None:
         _packet(_T + 30, 2, sma1=0),
         _packet(_T + 40, 4, sma2=0),
     ]
-    assert sma_pulses(events, 1) == [Pulse(rise_s=1.0, width_s=pytest.approx(1e-3))]
+    assert sma_pulses(events, 1) == [Pulse(rise_s=1.0, width_s=_approx(1e-3))]
     assert sma_pulses(events, 2) == [
-        Pulse(rise_s=pytest.approx(1.0 + 10 / _T), width_s=pytest.approx(30 / _T))
+        Pulse(rise_s=_approx(1.0 + 10 / _T), width_s=_approx(30 / _T))
     ]
     assert sma_pulses(events, 4) == []
 

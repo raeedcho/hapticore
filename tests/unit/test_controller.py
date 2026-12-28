@@ -16,7 +16,6 @@ from hapticore.core.messages import (
     CommandResponse,
     ParamUpdate,
     StateTransition,
-    deserialize,
     serialize,
 )
 from hapticore.core.messaging import EventPublisher, EventSubscriber, make_ipc_address
@@ -27,6 +26,7 @@ from hapticore.sync.mock import MockSync
 from hapticore.tasks.base import BaseTask, ParamSpec
 from hapticore.tasks.controller import ParamUpdateError, TaskController
 from hapticore.tasks.trial_manager import TrialManager
+from tests.typed_messages import deserialize
 
 
 class SimpleTestTask(BaseTask):
@@ -70,7 +70,7 @@ class PositionTestTask(SimpleTestTask):
             self.state == "active"
             and self.distance(haptic_state.position, [0.0, 0.0, 0.0]) < 0.01
         ):
-            self.trigger("completed")  # type: ignore[attr-defined]
+            self.trigger("completed")
 
     def on_enter_success(self, event: Any = None) -> None:
         self.log_trial(outcome="success")
@@ -88,7 +88,7 @@ def _make_controller(
     params: dict[str, Any] | None = None,
 ) -> tuple[
     TaskController, MockHapticInterface, MockSync,
-    EventPublisher, TrialManager, zmq.Context,
+    EventPublisher, TrialManager, zmq.Context[Any],
 ]:
     """Helper to create a TaskController with mock hardware."""
     haptic = MockHapticInterface()
@@ -421,7 +421,7 @@ class TestControllerValidation:
 def _make_infinite_controller(
     task: BaseTask,
     poll_rate_hz: float = 1000.0,
-) -> tuple[TaskController, MockHapticInterface, EventPublisher, TrialManager, zmq.Context]:
+) -> tuple[TaskController, MockHapticInterface, EventPublisher, TrialManager, zmq.Context[Any]]:
     """Helper to create a TaskController backed by an open-ended TrialManager."""
     haptic = MockHapticInterface()
     display = MockDisplay()
@@ -534,7 +534,7 @@ class TestControllerSigint:
         self,
         block_size: int = 20,
         timer_delay: float = 0.001,
-    ) -> tuple[TaskController, EventPublisher, TrialManager, zmq.Context]:
+    ) -> tuple[TaskController, EventPublisher, TrialManager, zmq.Context[Any]]:
         """Infinite controller with configurable block size and trial timer."""
 
         class ConfigurableTimerTask(SimpleTestTask):
@@ -846,9 +846,9 @@ class _StubPublisher:
     """Captures published messages without any sockets."""
 
     def __init__(self) -> None:
-        self.messages: list[tuple[str, Any]] = []
+        self.messages: list[tuple[bytes, Any]] = []
 
-    def publish(self, topic: str, payload: bytes) -> None:
+    def publish(self, topic: bytes, payload: bytes) -> None:
         self.messages.append((topic, msgpack.unpackb(payload, raw=False)))
 
     def param_updates(self) -> list[Any]:
@@ -1133,7 +1133,7 @@ class TestParamSpecEditable:
             ParamSpec(type=type_, default=type_(), editable=True)
 
     @pytest.mark.parametrize("bounds", [{}, {"min": 0.0}, {"max": 1.0}])
-    def test_requires_both_bounds(self, bounds: dict[str, float]) -> None:
+    def test_requires_both_bounds(self, bounds: dict[str, Any]) -> None:
         with pytest.raises(ValueError, match="both min and max"):
             ParamSpec(type=float, default=0.5, editable=True, **bounds)
 
@@ -1383,7 +1383,7 @@ class FieldTask(SimpleTestTask):
 
 def _field_controller(
     task: FieldTask, haptic: RejectingHaptic, num_trials: int = 10
-) -> tuple[TaskController, EventPublisher, zmq.Context]:
+) -> tuple[TaskController, EventPublisher, zmq.Context[Any]]:
     controller, _, _, pub, _, ctx = _make_controller(task, num_trials=num_trials)
     controller.haptic = haptic
     return controller, pub, ctx
@@ -1402,7 +1402,7 @@ class TestRejectedField:
             task.timer.set("time_expired", 100.0)
             # Capture event transitions
             sent: list[int] = []
-            controller.sync.send_event_code = sent.append  # type: ignore[method-assign]
+            controller.sync.send_event_code = sent.append  # type: ignore[method-assign,assignment]
             task.set_active_field()
             controller.tick()
             log = controller.trial_manager.get_trial_log()
@@ -1430,7 +1430,7 @@ class TestRejectedField:
             if msgpack.unpackb(payload, raw=False).get("__msg_type__") == "StateTransition":
                 published.append(deserialize(payload, StateTransition))
 
-        pub.publish = capture  # type: ignore[method-assign]
+        pub.publish = capture  # type: ignore[method-assign,assignment]
         try:
             controller.setup()
             task.haptic = haptic
@@ -1556,9 +1556,11 @@ class TestRejectedField:
             controller._trial_ended = False
             assert task.state == "iti"
             orig = task.trigger
-            task.trigger = lambda name, *a, **k: (  # type: ignore[method-assign]
-                triggers.append(name), orig(name, *a, **k)
-            )[1]
+            def traced_trigger(name: str, *a: Any, **k: Any) -> Any:
+                triggers.append(name)
+                return orig(name, *a, **k)
+
+            task.trigger = traced_trigger
             task.set_active_field()
             controller.tick()
             assert "_force_abort" not in triggers

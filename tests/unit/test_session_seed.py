@@ -17,10 +17,11 @@ from hapticore.core.config import (
     SyncConfig,
     TaskConfig,
 )
-from hapticore.core.messages import TOPIC_EVENT, TrialResult, deserialize
+from hapticore.core.messages import TOPIC_EVENT, TrialResult
 from hapticore.session import SessionManager
 from hapticore.tasks.base import BaseTask, ParamSpec
 from hapticore.tasks.trial_manager import TrialManager
+from tests.typed_messages import deserialize
 
 
 def _config(tmp_path: Path, seed: int | None) -> ExperimentConfig:

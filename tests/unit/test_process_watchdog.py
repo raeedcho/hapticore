@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import multiprocessing
+import os
 import threading
 import time
 import types
@@ -18,7 +19,7 @@ def test_sets_event_after_ppid_changes_and_not_before() -> None:
     ppid = [1000]
     with (
         patch.object(process_watchdog, "_POLL_INTERVAL_S", 0.01),
-        patch.object(process_watchdog.os, "getppid", side_effect=lambda: ppid[0]),
+        patch.object(os, "getppid", side_effect=lambda: ppid[0]),
     ):
         start_parent_watchdog(shutdown)
         # Unchanged ppid: event must stay clear across several polls.
@@ -33,9 +34,9 @@ def test_sets_event_when_logical_parent_already_gone_at_start() -> None:
     parent = types.SimpleNamespace(pid=4242)
     with (
         patch.object(process_watchdog, "_POLL_INTERVAL_S", 0.01),
-        patch.object(process_watchdog.os, "getppid", return_value=1),
+        patch.object(os, "getppid", return_value=1),
         patch.object(
-            process_watchdog.multiprocessing, "parent_process", return_value=parent
+            multiprocessing, "parent_process", return_value=parent
         ),
         patch.object(process_watchdog, "_pid_exists", return_value=False),
     ):
@@ -51,9 +52,9 @@ def test_fork_server_in_between_waits_for_ppid_change() -> None:
     parent = types.SimpleNamespace(pid=4242)
     with (
         patch.object(process_watchdog, "_POLL_INTERVAL_S", 0.01),
-        patch.object(process_watchdog.os, "getppid", side_effect=lambda: ppid[0]),
+        patch.object(os, "getppid", side_effect=lambda: ppid[0]),
         patch.object(
-            process_watchdog.multiprocessing, "parent_process", return_value=parent
+            multiprocessing, "parent_process", return_value=parent
         ),
         patch.object(process_watchdog, "_pid_exists", return_value=True),
     ):
@@ -64,18 +65,18 @@ def test_fork_server_in_between_waits_for_ppid_change() -> None:
 
 
 def test_pid_exists_semantics() -> None:
-    with patch.object(process_watchdog.os, "kill", side_effect=ProcessLookupError):
+    with patch.object(os, "kill", side_effect=ProcessLookupError):
         assert not process_watchdog._pid_exists(1234)
-    with patch.object(process_watchdog.os, "kill", side_effect=PermissionError):
+    with patch.object(os, "kill", side_effect=PermissionError):
         assert process_watchdog._pid_exists(1234)
-    with patch.object(process_watchdog.os, "kill", return_value=None):
+    with patch.object(os, "kill", return_value=None):
         assert process_watchdog._pid_exists(1234)
 
 
 def test_thread_is_daemon() -> None:
     shutdown = threading.Event()
     before = set(threading.enumerate())
-    with patch.object(process_watchdog.os, "getppid", return_value=1000):
+    with patch.object(os, "getppid", return_value=1000):
         start_parent_watchdog(shutdown)
         new = [t for t in threading.enumerate() if t not in before]
         try:

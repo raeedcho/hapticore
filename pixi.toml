@@ -62,7 +62,7 @@ check-xipppy = { cmd = "python -c \"import xipppy; print(f'''xipppy {xipppy.get_
 generate-audio-assets = "python scripts/generate_audio_assets.py"
 
 lint = "ruff check python/"
-typecheck = "mypy python/hapticore"
+typecheck = "mypy python/hapticore tests"
 test-unit = "pytest tests/unit/ -v"
 test-integration = "pytest tests/integration/ -v"
 test-hardware = "pytest tests/hardware/ -m hardware -v"

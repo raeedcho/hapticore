@@ -10,7 +10,7 @@ import pytest
 
 pytest.importorskip("PyQt6.QtWidgets", exc_type=ImportError)
 
-from PyQt6.QtWidgets import QApplication  # noqa: E402
+from PyQt6.QtWidgets import QApplication, QListWidgetItem  # noqa: E402
 
 from hapticore.control.notes_panel import NotesPanel  # noqa: E402
 
@@ -39,8 +39,14 @@ def mock_controller() -> MagicMock:
     return controller
 
 
+def _history_item(panel: NotesPanel, row: int) -> QListWidgetItem:
+    item = panel._history.item(row)
+    assert item is not None
+    return item
+
+
 def _texts(panel: NotesPanel) -> list[str]:
-    return [panel._history.item(i).text() for i in range(panel._history.count())]
+    return [_history_item(panel, i).text() for i in range(panel._history.count())]
 
 
 class TestNotesPanel:
@@ -67,7 +73,7 @@ class TestNotesPanel:
         texts = _texts(panel)
         assert "second note" in texts[0] and "no trial yet" in texts[0]
         assert "first note" in texts[1] and "trial 13" in texts[1]
-        assert "not recording" in panel._history.item(0).toolTip()
+        assert "not recording" in _history_item(panel, 0).toolTip()
 
     def test_tooltip_shows_segment(
         self, qapp: QApplication, mock_session: MagicMock, mock_controller: MagicMock,
@@ -77,7 +83,7 @@ class TestNotesPanel:
         panel.set_session(mock_session, mock_controller)
         panel._input.setText("x")
         panel._add_btn.click()
-        assert "seg-001" in panel._history.item(0).toolTip()
+        assert "seg-001" in _history_item(panel, 0).toolTip()
 
     def test_blank_input_does_nothing(
         self, qapp: QApplication, mock_session: MagicMock, mock_controller: MagicMock,

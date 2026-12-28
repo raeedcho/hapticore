@@ -126,7 +126,7 @@ class TestMakeDisplayInterface:
         self, publisher: EventPublisher,
     ) -> None:
         # Bypass Pydantic validation by constructing with model_construct.
-        cfg = DisplayConfig.model_construct(backend="weird")  # type: ignore[arg-type]
+        cfg = DisplayConfig.model_construct(backend="weird")
         with pytest.raises(ValueError, match="Unknown display backend"):
             with make_display_interface(
                 cfg, ZMQConfig(), publisher=publisher,

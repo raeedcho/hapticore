@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import cast
 from unittest.mock import MagicMock
 
 import pytest
@@ -11,7 +12,15 @@ import pytest
 pytest.importorskip("PyQt6.QtWidgets", exc_type=ImportError)
 
 from PyQt6.QtGui import QFontMetrics  # noqa: E402
-from PyQt6.QtWidgets import QApplication, QPushButton, QScrollArea, QSplitter  # noqa: E402
+from PyQt6.QtWidgets import (  # noqa: E402
+    QApplication,
+    QGroupBox,
+    QLayout,
+    QPushButton,
+    QScrollArea,
+    QSplitter,
+    QWidget,
+)
 
 from hapticore.control.app import ControlCenterWindow  # noqa: E402
 
@@ -26,6 +35,12 @@ def qapp() -> QApplication:
     if app is None:
         app = QApplication([])
     return app  # type: ignore[return-value]
+
+
+def _layout_widget(layout: QLayout, index: int) -> QWidget | None:
+    item = layout.itemAt(index)
+    assert item is not None
+    return item.widget()
 
 
 @pytest.fixture()
@@ -90,8 +105,14 @@ class TestLayout:
         assert not splitter.childrenCollapsible()
 
     def test_left_pane_holds_groups_in_order(self, window: ControlCenterWindow) -> None:
-        layout = window.left_scroll.widget().layout()
-        titles = [layout.itemAt(i).widget().title() for i in range(layout.count())]
+        content = window.left_scroll.widget()
+        assert content is not None
+        layout = content.layout()
+        assert layout is not None
+        titles = [
+            cast(QGroupBox, _layout_widget(layout, i)).title()
+            for i in range(layout.count())
+        ]
         assert titles == [
             "Configuration", "Session Controls", "Recording",
             "Epochs (reserved)", "Notes",
@@ -109,9 +130,12 @@ class TestLayout:
         assert not scroll.isAncestorOf(params._message)
 
     def test_status_strip_above_splitter(self, window: ControlCenterWindow) -> None:
-        layout = window.centralWidget().layout()
-        assert layout.itemAt(0).widget() is window.status_strip
-        assert layout.itemAt(1).widget() is window.splitter
+        central = window.centralWidget()
+        assert central is not None
+        layout = central.layout()
+        assert layout is not None
+        assert _layout_widget(layout, 0) is window.status_strip
+        assert _layout_widget(layout, 1) is window.splitter
 
     def test_default_size_and_narrow_left_pane_has_no_horizontal_scroll(
         self, window: ControlCenterWindow,
@@ -120,7 +144,10 @@ class TestLayout:
         window.resize(960, 900)
         QApplication.processEvents()
         left = window.left_scroll
-        assert left.widget().minimumSizeHint().width() <= left.viewport().width()
+        content = left.widget()
+        viewport = left.viewport()
+        assert content is not None and viewport is not None
+        assert content.minimumSizeHint().width() <= viewport.width()
 
 
 class TestStatusWiring:
@@ -187,7 +214,10 @@ class TestLeftPaneWidth:
         window.splitter.setSizes([100, 1100])
         QApplication.processEvents()
         left = window.left_scroll
-        assert left.widget().minimumSizeHint().width() <= left.viewport().width()
+        content = left.widget()
+        viewport = left.viewport()
+        assert content is not None and viewport is not None
+        assert content.minimumSizeHint().width() <= viewport.width()
 
 
 class TestStatusStripFont:

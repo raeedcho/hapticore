@@ -331,7 +331,7 @@ class TestCenterOutIntegration:
                     haptic.set_position(target)
             return original_get_state()
 
-        haptic.get_latest_state = state_reactive_get_state  # type: ignore[assignment]
+        haptic.get_latest_state = state_reactive_get_state  # type: ignore[method-assign]
 
         display = MockDisplay()
         sync = MockSync()

@@ -133,7 +133,7 @@ class TestRows:
     ) -> None:
         grid = panel._grid
 
-        def cell(widget: Any) -> tuple[int, int]:
+        def cell(widget: Any) -> tuple[int | None, int | None]:
             pos = grid.getItemPosition(grid.indexOf(widget))
             return pos[0], pos[1]
 
@@ -144,6 +144,7 @@ class TestRows:
                 assert row.editor is None, name
                 continue
             main, col = cell(row.status)
+            assert main is not None
             assert col == 6
             if row.spec.randomizable:
                 editor = row.editor
@@ -225,7 +226,7 @@ class TestFieldsLine:
         editor._toggle.click()
         controller.request_param_updates({"center_hold_duration": {**_UNIFORM, "high": 0.9}})
         panel._refresh()  # shows the new target in the unchanged row
-        assert editor.value()["high"] == 0.9  # type: ignore[index]
+        assert editor.value()["high"] == 0.9
         assert not editor.fields_line.isHidden()
         editor.set_value(_UNIFORM)
         assert not editor.fields_line.isHidden()

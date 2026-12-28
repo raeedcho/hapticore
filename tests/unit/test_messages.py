@@ -14,9 +14,9 @@ from hapticore.core.messages import (
     StateTransition,
     TrialEvent,
     TrialResult,
-    deserialize,
     serialize,
 )
+from tests.typed_messages import deserialize
 
 
 class TestHapticState:
@@ -224,7 +224,7 @@ class TestSerialization:
 
         def round_trip() -> HapticState:
             data = serialize(msg)
-            return deserialize(data, HapticState)  # type: ignore[return-value]
+            return deserialize(data, HapticState)
 
         benchmark(round_trip)  # type: ignore[operator]
 

@@ -12,10 +12,10 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from hapticore.display.photodiode import _CORNER_POSITIONS, _VALID_CORNERS
+from hapticore.display.photodiode import _CORNER_POSITIONS, _VALID_CORNERS, PhotodiodePatch
 
 
-def _make_photodiode(corner: str = "bottom_left", *, enabled: bool = True) -> object:
+def _make_photodiode(corner: str = "bottom_left", *, enabled: bool = True) -> PhotodiodePatch:
     """Create a PhotodiodePatch with mocked PsychoPy."""
     mock_psychopy = MagicMock()
     mock_visual = MagicMock()

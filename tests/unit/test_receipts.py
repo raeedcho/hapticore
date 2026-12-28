@@ -170,7 +170,7 @@ def test_git_failure_leaves_commit_and_dirty_null(
     def fail(*args: Any, **kwargs: Any) -> None:
         raise FileNotFoundError("git")
 
-    monkeypatch.setattr(receipt_io.subprocess, "run", fail)
+    monkeypatch.setattr(subprocess, "run", fail)
     software = receipt_io.collect_software_info()
     assert software["git_commit"] is None
     assert software["git_dirty"] is None
@@ -183,7 +183,7 @@ def test_git_nonzero_exit_leaves_commit_and_dirty_null(
     def fail(*args: Any, **kwargs: Any) -> None:
         raise subprocess.CalledProcessError(128, "git")
 
-    monkeypatch.setattr(receipt_io.subprocess, "run", fail)
+    monkeypatch.setattr(subprocess, "run", fail)
     software = receipt_io.collect_software_info()
     assert software["git_commit"] is None
     assert software["git_dirty"] is None
@@ -195,7 +195,7 @@ def test_session_receipt_records_null_git_when_git_unavailable(
     def fail(*args: Any, **kwargs: Any) -> None:
         raise FileNotFoundError("git")
 
-    monkeypatch.setattr(receipt_io.subprocess, "run", fail)
+    monkeypatch.setattr(subprocess, "run", fail)
     mgr = SessionManager(config)
     mgr.start()
     try:

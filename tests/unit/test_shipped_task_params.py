@@ -6,6 +6,7 @@ import math
 
 import pytest
 
+from hapticore.tasks.base import BaseTask
 from hapticore.tasks.center_out import CenterOutTask
 from hapticore.tasks.cup_task import CupTask
 from hapticore.tasks.template_task import TemplateTask
@@ -34,7 +35,7 @@ _COMMON = {"iti_duration", "reward_ms", "reach_timeout"}
         ),
     ],
 )
-def test_editable_parameters(task_cls: type, expected: set[str]) -> None:
+def test_editable_parameters(task_cls: type[BaseTask], expected: set[str]) -> None:
     editable = {n for n, spec in task_cls.PARAMS.items() if spec.editable}
     assert editable == expected
 

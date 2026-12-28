@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import time
+from typing import Any
 
 import msgpack
 import pytest
@@ -160,7 +161,7 @@ class TestCartPendulumVisuals:
         vis = CartPendulumVisuals(client)
         vis.show()
 
-        msgs: list[dict] = []
+        msgs: list[dict[str, Any]] = []
         for _ in range(2):
             result = sub.recv(timeout_ms=500)
             assert result is not None
@@ -195,7 +196,7 @@ class TestCartPendulumVisuals:
         vis = CartPendulumVisuals(client, cup_color=custom_color)
         vis.show()
 
-        msgs: list[dict] = []
+        msgs: list[dict[str, Any]] = []
         for _ in range(2):
             result = sub.recv(timeout_ms=500)
             assert result is not None
@@ -223,7 +224,7 @@ class TestCartPendulumVisuals:
         vis = CartPendulumVisuals(client, pendulum_length=length)
         vis.show(cup_position=cup_pos, initial_phi=phi)
 
-        msgs: list[dict] = []
+        msgs: list[dict[str, Any]] = []
         for _ in range(2):
             result = sub.recv(timeout_ms=500)
             assert result is not None

@@ -7,6 +7,7 @@ Tests the full frame loop including command dispatch and timing events.
 from __future__ import annotations
 
 import time
+from typing import Any
 
 import pytest
 
@@ -42,8 +43,8 @@ class _DisplayHarness:
             zmq_config=self._zmq_config,
             headless=True,
         )
-        self.flips: list[dict[str, object]] = []
-        self.heartbeats: list[dict[str, object]] = []
+        self.flips: list[dict[str, Any]] = []
+        self.heartbeats: list[dict[str, Any]] = []
 
     def __enter__(self) -> _DisplayHarness:
         self.ctx = zmq.Context()
@@ -93,7 +94,7 @@ class _DisplayHarness:
             assert time.monotonic() < deadline, f"timed out waiting for {what}"
             self.pump(50)
 
-    def wait_for_flips(self, n: int, timeout: float = 5.0) -> list[dict[str, object]]:
+    def wait_for_flips(self, n: int, timeout: float = 5.0) -> list[dict[str, Any]]:
         self._wait(lambda: len(self.flips) >= n, f"{n} DisplayFlip(s)", timeout)
         return self.flips
 
@@ -266,7 +267,7 @@ class TestDisplayIntegration:
             time.sleep(2.5)
 
             for action in ["show", "hide", "show"]:
-                msg: dict = {
+                msg: dict[str, Any] = {
                     "action": action,
                     "stim_id": "target",
                     "timestamp": time.monotonic(),
@@ -570,10 +571,11 @@ def test_factory_ready_means_first_command_is_not_dropped() -> None:
     """A show sent right after the factory returns produces a DisplayFlip."""
     from unittest.mock import patch
 
-    from hapticore.core.messages import DisplayFlip, deserialize
+    from hapticore.core.messages import DisplayFlip
     from hapticore.core.messaging import EventPublisher
     from hapticore.display import factory
     from hapticore.display.process import DisplayProcess
+    from tests.typed_messages import deserialize
 
     zmq_cfg = _make_zmq_config()
     ctx = zmq.Context()
@@ -608,10 +610,10 @@ def test_factory_ready_means_first_command_is_not_dropped() -> None:
                     if msgpack.unpackb(data, raw=False).get("__msg_type__") != "DisplayFlip":
                         continue  # heartbeat
                     flip = deserialize(data, DisplayFlip)
-                    seen.append(flip.changes)  # type: ignore[attr-defined]
+                    seen.append(flip.changes)
                     shown = any(
                         c["action"] == "show" and c["stim_id"] == "target"
-                        for c in flip.changes  # type: ignore[attr-defined]
+                        for c in flip.changes
                     )
     finally:
         sub.close()

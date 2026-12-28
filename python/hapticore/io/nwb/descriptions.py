@@ -40,8 +40,9 @@ EVENTS_TABLES: dict[str, tuple[str, str]] = {
         "display.tsv, written by the data logger from the display process's flip reports",
     ),
     "audio_cues": (
-        "Audio cues played to the subject, one per row. The timestamp is when the audio "
-        "process started the cue, on the host clock.",
+        "Audio cues played to the subject, one per row. The timestamp is read in the main "
+        "process right after the audio library accepted the cue (sd.play() returned), on "
+        "the host clock.",
         "audio.tsv, written by the data logger",
     ),
     "parameter_changes": (
@@ -55,7 +56,9 @@ EVENTS_TABLES: dict[str, tuple[str, str]] = {
     ),
     "force_field_commands": (
         "Force-field commands the host sent to the haptic server, one per row, with the "
-        "server's reply. The timestamp is when the host sent the command.",
+        "server's reply. The timestamp is read when the server's reply returns, so it is "
+        "after the server swapped the field, if it accepted the command; it is not when "
+        "the command was sent.",
         "fields.tsv, written by the data logger",
     ),
 }
@@ -67,7 +70,7 @@ EVENT_CODE_MEANINGS = (
 
 COLUMNS: dict[str, dict[str, str]] = {
     "task_states": {
-        "name": "Name of the state that was entered.",
+        "state": "Name of the state that was entered.",
         "event_code": (
             "Event code the controller sent to the recording systems on entering the state "
             "(-1 when the row has none). See event_code_meanings."
@@ -76,12 +79,15 @@ COLUMNS: dict[str, dict[str, str]] = {
         "trial_number": "Number of the trial the state belongs to (-1 when none).",
     },
     "trial_events": {
-        "name": "Name of the event.",
+        "event": "Name of the event.",
         "trial_number": "Number of the trial the event belongs to (-1 when none).",
         "data": "The event's payload, as JSON text (empty when there is none).",
     },
     "teensy_commands": {
-        "sequence": "Sequence number of the write, counted from the start of the segment.",
+        "sequence": (
+            "Number of the TeensyCommand record, counted from 0 since the sync process "
+            "started; a gap means dropped records."
+        ),
         "command": "The line written to the Teensy, without its line ending.",
     },
     "rewards": {
@@ -120,6 +126,23 @@ COLUMNS: dict[str, dict[str, str]] = {
         "spec": "The full force-field specification that was sent, as JSON text.",
     },
 }
+
+TRIAL_START_TIME = (
+    "Start of the trial: its trial_begin transition, in host seconds from the session "
+    "start (the segment's start when the trial began before the segment)."
+)
+TRIAL_STOP_TIME = (
+    "End of the trial: its trial_end or _force_abort transition, in host seconds from "
+    "the session start (the segment's stop when the trial did not end within the segment)."
+)
+EPOCH_START_TIME = (
+    "Start of the segment, from its receipt's start clock, in host seconds from the "
+    "session start."
+)
+EPOCH_STOP_TIME = (
+    "End of the segment, from its receipt's stop clock (its latest row when the segment "
+    "is incomplete), in host seconds from the session start."
+)
 
 TRIALS_COLUMNS: dict[str, str] = {
     "trial_number": "Trial number, counted over the whole session.",

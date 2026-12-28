@@ -37,6 +37,10 @@ _REWARD = re.compile(r"R(\d+)")
 _TRIAL_END_TRIGGERS = ("trial_end", "_force_abort")
 
 
+load_namespaces(str(SPEC_DIR / NAMESPACE_FILE))
+_METADATA_CLASS = get_class("HapticoreMetadata", NAMESPACE)
+
+
 class MissingMetadataWarning(UserWarning):
     """A DANDI-required metadata item is missing from the session's config."""
 
@@ -125,11 +129,9 @@ def _build(session: Session) -> NWBFile:
     events: dict[str, _Rows] = {name: _Rows() for name in descriptions.EVENTS_TABLES}
     trial_rows: list[dict[str, Any]] = []
     epoch_rows: list[dict[str, Any]] = []
-    latest = 0.0
 
     for segment in segments:
-        seg_start, seg_stop, seg_latest = _segment_span(segment, t0)
-        latest = max(latest, seg_latest, seg_stop)
+        seg_start, seg_stop = _segment_span(segment, t0)
         epoch_rows.append(_epoch_row(segment, seg_start, seg_stop))
         trial_rows.extend(_trials(segment, t0, seg_start, seg_stop))
         _collect_events(segment, t0, events)
@@ -141,9 +143,6 @@ def _build(session: Session) -> NWBFile:
             annotation=_text(row["text"]), time_utc=_text(row["time_utc"]),
             trial_number=_int(row["trial_number"]), segment=_text(row["segment"]),
         )
-    for rows in events.values():
-        for timestamp, _ in rows.rows:
-            latest = max(latest, timestamp)
 
     nwbfile = _nwbfile(
         session, config, session_start, exporter_version, exporter_commit,
@@ -199,9 +198,7 @@ def _nwbfile(
             if birth else None
         ),
     )
-    load_namespaces(str(SPEC_DIR / NAMESPACE_FILE))
-    metadata_class = get_class("HapticoreMetadata", NAMESPACE)
-    metadata = metadata_class(
+    metadata = _METADATA_CLASS(
         session_receipt=json.dumps(receipt),
         segment_receipts=[json.dumps(s.receipt) for s in session.segments] or [""],
         data_format_version=session.data_format_version,
@@ -209,9 +206,14 @@ def _nwbfile(
         exporter_commit=exporter_commit,
     )
     session_id = str(receipt.get("session_id", session.path.name))
+    # session_id is numbered per subject directory, so it alone repeats across subjects.
+    name = (
+        f"sub-{subject.subject_id}/{session_id}/{receipt['clocks']['start']['utc']}"
+        f":{exporter_version}"
+    )
     return NWBFile(
         session_description=description,
-        identifier=str(uuid.uuid5(IDENTIFIER_NAMESPACE, f"{session_id}:{exporter_version}")),
+        identifier=str(uuid.uuid5(IDENTIFIER_NAMESPACE, name)),
         session_start_time=session_start,
         file_create_date=datetime.datetime.now(datetime.UTC),
         experimenter=experimenters or None,
@@ -229,8 +231,8 @@ def _nwbfile(
 # ---------------------------------------------------------------- segments
 
 
-def _segment_span(segment: Segment, t0: float) -> tuple[float, float, float]:
-    """The segment's start and stop on the session timeline, and its latest timestamp.
+def _segment_span(segment: Segment, t0: float) -> tuple[float, float]:
+    """The segment's start and stop on the session timeline.
 
     An incomplete segment has no stop clock, so its stop is its latest row.
     """
@@ -249,7 +251,7 @@ def _segment_span(segment: Segment, t0: float) -> tuple[float, float, float]:
             latest = max(latest, float(table[column].max()) - t0)
     stop_clock = _clock(segment.receipt, "stop")
     seg_stop = stop_clock[0] - t0 if stop_clock is not None else latest
-    return seg_start, seg_stop, latest
+    return seg_start, seg_stop
 
 
 def _epoch_row(segment: Segment, start: float, stop: float) -> dict[str, Any]:
@@ -271,14 +273,16 @@ def _trials(
     for _, trial in segment.trials.iterrows():
         number = int(trial["trial_number"])
         begins = states[(states["trigger"] == "trial_begin") & (states["trial_number"] == number)]
-        start = float(begins["timestamp_s"].iloc[0]) - t0 if len(begins) else None
-        stop: float | None = None
-        if start is not None:
-            ends = states[
-                states["trigger"].isin(_TRIAL_END_TRIGGERS)
-                & (states["timestamp_s"] > begins["timestamp_s"].iloc[0])
-            ]
-            stop = float(ends["timestamp_s"].iloc[0]) - t0 if len(ends) else None
+        start_raw = float(begins["timestamp_s"].iloc[0]) if len(begins) else None
+        # Transitions carry the number of the trial they end, so the end row is found by
+        # number, whether or not this segment holds the trial's begin row.
+        ends = states[
+            states["trigger"].isin(_TRIAL_END_TRIGGERS) & (states["trial_number"] == number)
+        ]
+        if start_raw is not None:
+            ends = ends[ends["timestamp_s"] > start_raw]
+        start = None if start_raw is None else start_raw - t0
+        stop = float(ends["timestamp_s"].iloc[0]) - t0 if len(ends) else None
         truncated = False
         if start is None or start < seg_start:
             start, truncated = seg_start, True
@@ -305,12 +309,12 @@ def _collect_events(segment: Segment, t0: float, events: dict[str, _Rows]) -> No
         timestamp = float(row["timestamp_s"]) - t0
         if row["msg_type"] == "state":
             events["task_states"].add(
-                timestamp, name=_text(row["name"]), event_code=_int(row["event_code"]),
+                timestamp, state=_text(row["name"]), event_code=_int(row["event_code"]),
                 trigger=_text(row["trigger"]), trial_number=_int(row["trial_number"]),
             )
         elif row["msg_type"] == "event":
             events["trial_events"].add(
-                timestamp, name=_text(row["name"]), trial_number=_int(row["trial_number"]),
+                timestamp, event=_text(row["name"]), trial_number=_int(row["trial_number"]),
                 data=_json(row["data"]),
             )
     for _, row in segment.teensy_commands.iterrows():
@@ -399,6 +403,8 @@ def _add_trials(
             start_time=row["start_time"], stop_time=row["stop_time"],
             **{name: converters[name](row.get(name)) for name in names},
         )
+    nwbfile.trials["start_time"].fields["description"] = descriptions.TRIAL_START_TIME
+    nwbfile.trials["stop_time"].fields["description"] = descriptions.TRIAL_STOP_TIME
 
 
 def _trial_description(name: str, param_specs: dict[str, dict[str, Any]] | None) -> str:
@@ -431,6 +437,8 @@ def _add_epochs(nwbfile: NWBFile, rows: list[dict[str, Any]]) -> None:
             data_logger_complete=row["data_logger_complete"],
             trellis_file_name_base=row["trellis_file_name_base"],
         )
+    nwbfile.epochs["start_time"].fields["description"] = descriptions.EPOCH_START_TIME
+    nwbfile.epochs["stop_time"].fields["description"] = descriptions.EPOCH_STOP_TIME
 
 
 def _add_events_table(nwbfile: NWBFile, name: str, rows: _Rows, session: Session) -> None:
@@ -439,12 +447,9 @@ def _add_events_table(nwbfile: NWBFile, name: str, rows: _Rows, session: Session
     description, source = descriptions.EVENTS_TABLES[name]
     table = EventsTable(name=name, description=description, source_description=source)
     ordered = sorted(rows.rows, key=lambda item: item[0])
-    with warnings.catch_warnings():
-        # A column called `name` hides the table's own `name` attribute; the
-        # column is still reached as table["name"], and the issue names it.
-        warnings.filterwarnings("ignore", message="An attribute 'name' already exists")
-        for key in ordered[0][1]:
-            table.add_column(name=key, description=descriptions.COLUMNS[name][key])
+    table["timestamp"].fields["description"] = descriptions.TIMESTAMP
+    for key in ordered[0][1]:
+        table.add_column(name=key, description=descriptions.COLUMNS[name][key])
     for timestamp, values in ordered:
         # A row dict, because add_event's keywords would collide with a column named `data`.
         table.add_row(data={"timestamp": timestamp, **values})

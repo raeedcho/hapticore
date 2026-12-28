@@ -15,7 +15,7 @@ from pynwb import NWBHDF5IO, NWBFile
 
 from hapticore.data_format import DATA_FORMAT_VERSION, snapshot
 from hapticore.io import IncompleteSegmentWarning, export_nwb
-from hapticore.io.nwb import MissingMetadataWarning, spec_builder
+from hapticore.io.nwb import MissingMetadataWarning, descriptions, spec_builder
 
 SESSION_ID = "ses-20260101_001"
 T0 = 100.0
@@ -73,7 +73,7 @@ def session_dir(tmp_path: Path) -> Path:
     _tsv(d / "notes.tsv", "notes", [["104.0", "2026-01-01T00:00:04+00:00", "0", "seg-001", "hi"]])
     (d / "session_receipt.json").write_text(json.dumps({
         "data_format_version": DATA_FORMAT_VERSION, "complete": True, "session_id": SESSION_ID,
-        "experiment_name": "exp", "clocks": _clocks(T0, 120.0), "event_codes": EVENT_CODES,
+        "experiment_name": "exp", "clocks": _clocks(T0, 130.0), "event_codes": EVENT_CODES,
         "param_specs": PARAM_SPECS, "config_snapshot": CONFIG,
     }))
     _segment(d, "seg-001", 100.5, 110.0, {
@@ -96,10 +96,14 @@ def session_dir(tmp_path: Path) -> Path:
         "audio": [["102.2", "go_cue"]],
         "fields": [["100.9", "0", "1", "0", "", '{"type":"composite","params":{}}']],
     })
-    _segment(d, "seg-002", 111.0, None, {
+    _segment(d, "seg-002", 111.0, 120.0, {
         "events": [["112.0", "2", "state", "iti", "1", "_force_abort", ""]],
         "trials": [["111.5", "2", "1", "error", '{"target":5}', '{"hold":0.7}', "{}"]],
         "params": [["111.2", "2", "hold", "0.5", "0.7"]],
+    })
+    # Never stopped, so it has no stop clock: its stop is its latest row.
+    _segment(d, "seg-003", 121.0, None, {
+        "events": [["125.0", "", "event", "idle", "", "", ""]],
     })
     return d
 
@@ -121,7 +125,8 @@ def test_trial_spans_and_truncation(nwb: NWBFile) -> None:
     assert (trials["start_time"][0], trials["stop_time"][0]) == (1.0, 3.0)
     # Trial 1 never ended in seg-001: it stops where the segment does.
     assert (trials["start_time"][1], trials["stop_time"][1]) == (7.0, 10.0)
-    # Trial 2 began in an earlier segment and ended on a forced abort.
+    # Trial 2 began in an earlier segment; it stops at its own _force_abort row (12.0),
+    # not at seg-002's stop clock (20.0).
     assert (trials["start_time"][2], trials["stop_time"][2]) == (11.0, 12.0)
     assert trials["param_hold"].tolist() == [0.5, 0.6, 0.7]
     assert trials["condition_target"].tolist() == [3, 4, 5]
@@ -131,11 +136,12 @@ def test_trial_spans_and_truncation(nwb: NWBFile) -> None:
 
 def test_incomplete_segment_epoch(nwb: NWBFile) -> None:
     epochs = nwb.epochs.to_dataframe()
-    assert epochs["complete"].tolist() == [True, False]
-    assert epochs["data_logger_complete"].tolist() == [True, False]
-    # Its stop is its latest recorded row.
-    assert (epochs["start_time"][1], epochs["stop_time"][1]) == (11.0, 12.0)
-    assert epochs["trellis_file_name_base"].tolist() == ["", ""]
+    assert epochs["complete"].tolist() == [True, True, False]
+    assert epochs["data_logger_complete"].tolist() == [True, True, False]
+    assert (epochs["start_time"][1], epochs["stop_time"][1]) == (11.0, 20.0)
+    # The incomplete segment's stop is its latest recorded row.
+    assert (epochs["start_time"][2], epochs["stop_time"][2]) == (21.0, 25.0)
+    assert epochs["trellis_file_name_base"].tolist() == ["", "", ""]
 
 
 def test_incomplete_segment_warns(session_dir: Path, tmp_path: Path) -> None:
@@ -176,11 +182,28 @@ def test_each_events_table(nwb: NWBFile) -> None:
 
 
 def test_every_column_has_a_description(nwb: NWBFile) -> None:
-    for table in [*nwb.events.values(), nwb.trials, nwb.epochs]:
+    for name, table in nwb.events.items():
+        assert table.description and table.source_description
+        assert table["timestamp"].description == descriptions.TIMESTAMP
+        for key, text in descriptions.COLUMNS[name].items():
+            assert table[key].description == text
+        assert {c.name for c in table.columns} == {"timestamp", *descriptions.COLUMNS[name]}
+    for column, text in (
+        ("start_time", descriptions.TRIAL_START_TIME), ("stop_time", descriptions.TRIAL_STOP_TIME),
+    ):
+        assert nwb.trials[column].description == text
+    for column, text in (
+        ("start_time", descriptions.EPOCH_START_TIME), ("stop_time", descriptions.EPOCH_STOP_TIME),
+    ):
+        assert nwb.epochs[column].description == text
+    for key, text in descriptions.TRIALS_COLUMNS.items():
+        assert nwb.trials[key].description == text
+    for key, text in descriptions.EPOCHS_COLUMNS.items():
+        assert nwb.epochs[key].description == text
+    for table in (nwb.trials, nwb.epochs):
         assert table.description
         for column in table.columns:
             assert column.description and column.description != "no description"
-    assert all(t.source_description for t in nwb.events.values())
 
 
 def test_metadata_has_receipts(nwb: NWBFile, session_dir: Path) -> None:

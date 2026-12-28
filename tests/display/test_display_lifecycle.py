@@ -7,6 +7,7 @@ directory so ``pixi run test-unit`` never collects them.
 from __future__ import annotations
 
 import pytest
+
 pytest.importorskip("psychopy")
 
 import time

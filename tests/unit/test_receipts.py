@@ -19,8 +19,7 @@ from hapticore.core.config import (
     TaskConfig,
 )
 from hapticore.data_format import DATA_FORMAT_VERSION
-from hapticore.session import SessionManager
-from hapticore.session import receipt_io
+from hapticore.session import SessionManager, receipt_io
 
 
 @pytest.fixture
@@ -234,7 +233,7 @@ def test_receipt_permissions_follow_the_umask(tmp_path: Path) -> None:
 def test_receipts_carry_param_specs_matching_task_params(
     config: ExperimentConfig,
 ) -> None:
-    from hapticore.tasks.center_out import CenterOutTask  # noqa: PLC0415
+    from hapticore.tasks.center_out import CenterOutTask
 
     mgr = SessionManager(config)
     mgr.start()

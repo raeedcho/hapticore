@@ -36,7 +36,6 @@ from hapticore.dashboard.status_dashboard import (
     outcome_color,
 )
 
-
 # ---------------------------------------------------------------------------
 # DashboardConfig.status_enabled
 # ---------------------------------------------------------------------------
@@ -349,8 +348,8 @@ class TestSessionManagerStatusDashboardGating:
         The process is started but we just check it was instantiated
         (without waiting for Qt window creation in a no-display environment).
         """
-        from hapticore.session import SessionManager
         from hapticore.dashboard.status_dashboard import StatusDashboardProcess
+        from hapticore.session import SessionManager
 
         cfg = _minimal_config(tmp_path, dashboard=DashboardConfig(status_enabled=True))
         sm = SessionManager(cfg)

@@ -159,8 +159,12 @@ class TestPubSubIntegration:
             # Both subscribers should receive most messages
             # Allow for slow-joiner: may miss first few messages
             min_expected = num_messages * 0.95  # At least 95%
-            assert r1["count"] >= min_expected, f"Sub1 got {r1['count']}, expected >= {min_expected}"
-            assert r2["count"] >= min_expected, f"Sub2 got {r2['count']}, expected >= {min_expected}"
+            assert r1["count"] >= min_expected, (
+                f"Sub1 got {r1['count']}, expected >= {min_expected}"
+            )
+            assert r2["count"] >= min_expected, (
+                f"Sub2 got {r2['count']}, expected >= {min_expected}"
+            )
 
             # Latency check: median should be < 1 ms (relaxed for CI)
             latencies1 = r1["latencies"]

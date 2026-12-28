@@ -11,8 +11,8 @@ import pytest
 
 pytest.importorskip("PyQt6.QtWidgets", exc_type=ImportError)
 
-from PyQt6.QtGui import QFontMetrics  # noqa: E402
-from PyQt6.QtWidgets import (  # noqa: E402
+from PyQt6.QtGui import QFontMetrics
+from PyQt6.QtWidgets import (
     QApplication,
     QGroupBox,
     QLayout,
@@ -22,7 +22,7 @@ from PyQt6.QtWidgets import (  # noqa: E402
     QWidget,
 )
 
-from hapticore.control.app import ControlCenterWindow  # noqa: E402
+from hapticore.control.app import ControlCenterWindow
 
 _CONFIGS = Path(__file__).resolve().parents[2] / "configs"
 

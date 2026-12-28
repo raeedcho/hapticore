@@ -23,8 +23,9 @@ from __future__ import annotations
 import os
 import time
 import uuid
+from collections.abc import Generator
 from itertools import pairwise
-from typing import Any, Generator, get_args
+from typing import Any, get_args
 
 import msgpack
 import pytest
@@ -205,7 +206,7 @@ def ripple() -> Generator[DiginRecorder, None, None]:
     client = XipppyClient(use_tcp=RippleRecordingConfig().use_tcp)
     client.connect()
     try:
-        import xipppy  # noqa: PLC0415 — lazy by design
+        import xipppy
 
         yield DiginRecorder(digin=xipppy.digin)
     finally:

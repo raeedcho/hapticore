@@ -14,6 +14,7 @@ Timing options::
 
 from __future__ import annotations
 
+import contextlib
 import sys
 import time
 from collections.abc import Generator
@@ -24,7 +25,6 @@ import zmq
 
 from hapticore.core.messages import Command
 from hapticore.haptic import HapticClient
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -147,14 +147,12 @@ def client(
             yield c
         finally:
             # Best-effort revert to NullField on teardown so handle is free.
-            try:
+            with contextlib.suppress(zmq.ZMQError):
                 c.send_command(Command(
                     command_id="",
                     method="set_force_field",
                     params={"type": "null", "params": {}},
                 ))
-            except zmq.ZMQError:
-                pass
 
 
 @pytest.fixture
@@ -415,7 +413,10 @@ class TestCartPendulumFeel:
                     "coupling_damping": 2.0,
                 },
             },
-            description="Cart-pendulum with little ball mass (L=0.6, m_ball=0.0001, m_cup=2.4, K_vc=2000, B_vc=2)",
+            description=(
+                "Cart-pendulum with little ball mass "
+                "(L=0.6, m_ball=0.0001, m_cup=2.4, K_vc=2000, B_vc=2)"
+            ),
             feel_instructions=(
                 "Move the handle side to side. You should feel inertial resistance "
                 "when accelerating (the simulated cup lags behind your hand). "
@@ -443,7 +444,10 @@ class TestCartPendulumFeel:
                     "coupling_damping": 2.0,
                 },
             },
-            description="Cart-pendulum virtual coupling (L=0.6, m_ball=0.6, m_cup=1.4, K_vc=2000, B_vc=2)",
+            description=(
+                "Cart-pendulum virtual coupling "
+                "(L=0.6, m_ball=0.6, m_cup=1.4, K_vc=2000, B_vc=2)"
+            ),
             feel_instructions=(
                 "Move the handle side to side. You should feel inertial resistance "
                 "when accelerating (the simulated cup lags behind your hand). "
@@ -505,8 +509,10 @@ class TestCartPendulumFeel:
             },
             description="Composite: cart-pendulum + workspace limits + channel constraint",
             feel_instructions=(
-                "Move the handle around. You should feel stiff resistance outside of horizontal movement "
-                "and near the edges of the workspace. Within the free horizontal channel, you should feel inertial resistance."
+                "Move the handle around. You should feel stiff resistance outside of "
+                "horizontal movement "
+                "and near the edges of the workspace. Within the free horizontal channel, "
+                "you should feel inertial resistance."
                 " A swinging weight should lag behind your hand motion. Quick reversals "
                 "should feel like the 'ball' swings to the opposite side. "
                 "Try holding still — oscillations should slowly decay. "

@@ -216,7 +216,7 @@ class ConfigPanel(QWidget):
                 experiment=experiment_path,
                 extra=[extra_path] if extra_path is not None else [],
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             error_item = QTreeWidgetItem([type(exc).__name__, str(exc)])
             self._config_tree.addTopLevelItem(error_item)
             self._validated_config = None

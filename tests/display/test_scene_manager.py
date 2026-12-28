@@ -9,15 +9,15 @@ import pytest
 
 pytest.importorskip("psychopy")
 
-from psychopy import visual  # noqa: E402
+from psychopy import visual
 
-from hapticore.core.config import DisplayConfig  # noqa: E402
-from hapticore.display.scene_manager import SceneManager  # noqa: E402
+from hapticore.core.config import DisplayConfig
+from hapticore.display.scene_manager import SceneManager
 
 
 @pytest.fixture(scope="module")
 def win():
-    from psychopy import monitors # noqa: F811 — import ONLY here
+    from psychopy import monitors
 
     mon = monitors.Monitor("test")
     mon.setWidth(53.0)

@@ -9,17 +9,17 @@ import pytest
 
 pytest.importorskip("psychopy")
 
-from psychopy import visual  # noqa: E402
+from psychopy import visual
 
-from hapticore.display.photodiode import (  # noqa: E402
-    PhotodiodePatch,
+from hapticore.display.photodiode import (
     _VALID_CORNERS,
+    PhotodiodePatch,
 )
 
 
 @pytest.fixture(scope="module")
 def win():
-    from psychopy import monitors # noqa: F811 — import ONLY here
+    from psychopy import monitors
 
     mon = monitors.Monitor("test")
     mon.setWidth(53.0)

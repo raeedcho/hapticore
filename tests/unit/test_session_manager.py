@@ -41,7 +41,6 @@ from hapticore.core.messages import TOPIC_SESSION
 from hapticore.core.messaging import EventPublisher
 from hapticore.session import SessionManager
 
-
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
@@ -665,7 +664,9 @@ class TestTrellisFileNameBase:
                 assert mgr._current_segment.trellis_file_name_base is not None
                 assert mgr._current_segment.trellis_file_name_base.startswith(remote_dir)
                 # Session-relative portion uses forward slashes
-                session_relative_part = mgr._current_segment.trellis_file_name_base[len(remote_dir):]
+                session_relative_part = mgr._current_segment.trellis_file_name_base[
+                    len(remote_dir):
+                ]
                 assert "\\" not in session_relative_part
             finally:
                 mgr.stop()

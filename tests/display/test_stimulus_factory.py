@@ -9,9 +9,9 @@ import pytest
 
 pytest.importorskip("psychopy")
 
-from psychopy import visual  # noqa: E402
+from psychopy import visual
 
-from hapticore.display.stimulus_factory import (  # noqa: E402
+from hapticore.display.stimulus_factory import (
     STIMULUS_TYPES,
     create_stimulus,
     update_stimulus,
@@ -20,7 +20,7 @@ from hapticore.display.stimulus_factory import (  # noqa: E402
 
 @pytest.fixture(scope="module")
 def win():
-    from psychopy import monitors # noqa: F811 — import ONLY here
+    from psychopy import monitors  # import ONLY here
 
     mon = monitors.Monitor("test")
     mon.setWidth(53.0)
@@ -85,7 +85,7 @@ class TestCreateStimulus:
             "circle", "rectangle", "line", "polygon",
             "text", "image", "grating", "dot_field",
         }
-        assert STIMULUS_TYPES == expected
+        assert expected == STIMULUS_TYPES
 
 
 @pytest.mark.display

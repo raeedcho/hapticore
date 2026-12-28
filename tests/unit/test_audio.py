@@ -87,6 +87,7 @@ def test_factory_sounddevice_backend(tmp_path: Path) -> None:
 def test_audio_player_loads_cues(tmp_path: Path) -> None:
     """AudioPlayer pre-loads cue files at construction."""
     import soundfile as sf
+
     from hapticore.audio.player import AudioPlayer
 
     wav = tmp_path / "beep.wav"
@@ -110,6 +111,7 @@ def test_audio_player_missing_file(tmp_path: Path) -> None:
 def test_audio_player_unknown_cue_warns(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     """AudioPlayer.play_cue() warns on unknown cue names."""
     import soundfile as sf
+
     from hapticore.audio.player import AudioPlayer
 
     wav = tmp_path / "beep.wav"
@@ -123,8 +125,10 @@ def test_audio_player_unknown_cue_warns(tmp_path: Path, caplog: pytest.LogCaptur
 
 def test_audio_player_play_cue_calls_sd_play(tmp_path: Path) -> None:
     """AudioPlayer.play_cue() calls sd.play() with correct arguments."""
-    import soundfile as sf
     from unittest.mock import patch
+
+    import soundfile as sf
+
     from hapticore.audio.player import AudioPlayer
 
     wav = tmp_path / "tone.wav"
@@ -142,18 +146,23 @@ def test_audio_player_play_cue_calls_sd_play(tmp_path: Path) -> None:
         assert call_args[1]["latency"] == "low"
 
 
-def test_audio_player_portaudio_error_logged(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+def test_audio_player_portaudio_error_logged(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     """PortAudioError during playback is caught and logged, not raised."""
+    from unittest.mock import patch
+
     import sounddevice as sd_module
     import soundfile as sf
-    from unittest.mock import patch
+
     from hapticore.audio.player import AudioPlayer
 
     wav = tmp_path / "tone.wav"
     sf.write(wav, np.zeros(100, dtype=np.float32), 44100)
     player = AudioPlayer(cues={"tone": wav})
 
-    with patch("hapticore.audio.player.sd.play", side_effect=sd_module.PortAudioError(-9999)):  # arbitrary error code
+    # -9999 is an arbitrary error code
+    with patch("hapticore.audio.player.sd.play", side_effect=sd_module.PortAudioError(-9999)):
         with caplog.at_level(logging.WARNING, logger="hapticore.audio.player"):
             player.play_cue("tone")  # must NOT raise
     assert any("PortAudio" in r.message for r in caplog.records)
@@ -171,6 +180,7 @@ class _Pub:
 
 def _player_with_pub(tmp_path: Path) -> tuple[object, _Pub]:
     import soundfile as sf
+
     from hapticore.audio.player import AudioPlayer
 
     wav = tmp_path / "tone.wav"
@@ -219,8 +229,9 @@ def test_audio_player_publishes_nothing_on_portaudio_error(tmp_path: Path) -> No
 
 
 def test_factory_passes_publisher_to_player(tmp_path: Path) -> None:
-    import soundfile as sf
     from unittest.mock import patch
+
+    import soundfile as sf
 
     wav = tmp_path / "tone.wav"
     sf.write(wav, np.zeros(100, dtype=np.float32), 44100)
@@ -235,7 +246,8 @@ def test_factory_passes_publisher_to_player(tmp_path: Path) -> None:
 
 def test_mock_audio_publishes_nothing() -> None:
     pub = _Pub()
-    with make_audio_interface(AudioConfig(backend="mock", cues={"a": "a.wav"}), publisher=pub) as audio:
+    cfg = AudioConfig(backend="mock", cues={"a": "a.wav"})
+    with make_audio_interface(cfg, publisher=pub) as audio:
         audio.play_cue("a")
     assert pub.sent == []
 
@@ -245,9 +257,8 @@ def test_factory_unknown_backend() -> None:
     # Bypass Pydantic validation by constructing config normally then patching
     cfg = AudioConfig(backend="mock")
     cfg.backend = "bogus"  # type: ignore[assignment]
-    with pytest.raises(ValueError, match="Unknown audio backend"):
-        with make_audio_interface(cfg):
-            pass
+    with pytest.raises(ValueError, match="Unknown audio backend"), make_audio_interface(cfg):
+        pass
 
 
 def test_audio_config_rejects_invalid_backend() -> None:

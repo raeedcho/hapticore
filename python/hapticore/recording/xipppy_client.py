@@ -51,7 +51,7 @@ class XipppyClient:
             self._xp = self._injected_module
         else:
             try:
-                import xipppy as _xp  # noqa: PLC0415 — lazy by design
+                import xipppy as _xp  # lazy by design
             except ImportError as exc:
                 raise ImportError(
                     "xipppy is required for Ripple recording but is not installed. "
@@ -60,7 +60,7 @@ class XipppyClient:
                 ) from exc
             self._xp = _xp
 
-        assert self._xp is not None  # noqa: S101 — unreachable; narrows type
+        assert self._xp is not None  # unreachable; narrows type
         try:
             self._xp._open(use_tcp=self._use_tcp)
         except Exception as exc:

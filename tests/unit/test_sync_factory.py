@@ -68,14 +68,13 @@ class TestMakeSyncInterface:
         with patch(
             "hapticore.sync.sync_process.SyncProcess",
             side_effect=capture_and_ready,
-        ):
-            with make_sync_interface(
-                cfg, ZMQConfig(), publisher=publisher,
-            ) as sync:
-                assert isinstance(sync, TeensySync)
-                assert isinstance(sync, SyncInterface)
-                fake_proc.start.assert_called_once()
-                fake_proc.request_shutdown.assert_not_called()
+        ), make_sync_interface(
+            cfg, ZMQConfig(), publisher=publisher,
+        ) as sync:
+            assert isinstance(sync, TeensySync)
+            assert isinstance(sync, SyncInterface)
+            fake_proc.start.assert_called_once()
+            fake_proc.request_shutdown.assert_not_called()
 
         fake_proc.request_shutdown.assert_called_once()
         fake_proc.join.assert_called()
@@ -102,9 +101,8 @@ class TestMakeSyncInterface:
         with patch(
             "hapticore.sync.sync_process.SyncProcess",
             side_effect=capture_and_ready,
-        ):
-            with make_sync_interface(cfg, ZMQConfig(), publisher=publisher):
-                pass
+        ), make_sync_interface(cfg, ZMQConfig(), publisher=publisher):
+            pass
 
         fake_proc.terminate.assert_called_once()
         assert fake_proc.join.call_count == 2
@@ -120,10 +118,9 @@ class TestMakeSyncInterface:
 
         with patch(
             "hapticore.sync.sync_process.SyncProcess", return_value=fake_proc,
-        ):
-            with pytest.raises(RuntimeError, match="died during startup"):
-                with make_sync_interface(cfg, ZMQConfig(), publisher=publisher):
-                    pass
+        ), pytest.raises(RuntimeError, match="died during startup"):
+            with make_sync_interface(cfg, ZMQConfig(), publisher=publisher):
+                pass
 
     def test_teensy_backend_raises_if_ready_timeout_expires(
         self, publisher: EventPublisher,
@@ -149,10 +146,9 @@ class TestMakeSyncInterface:
 
         with patch(
             "hapticore.sync.sync_process.SyncProcess", return_value=fake_proc,
-        ):
-            with pytest.raises(OSError, match="simulated startup failure"):
-                with make_sync_interface(cfg, ZMQConfig(), publisher=publisher):
-                    pass
+        ), pytest.raises(OSError, match="simulated startup failure"):
+            with make_sync_interface(cfg, ZMQConfig(), publisher=publisher):
+                pass
 
         fake_proc.request_shutdown.assert_not_called()
         fake_proc.join.assert_not_called()
@@ -181,9 +177,8 @@ class TestMakeSyncInterface:
         with patch(
             "hapticore.sync.sync_process.SyncProcess",
             side_effect=capture_and_ready,
-        ):
-            with make_sync_interface(cfg, ZMQConfig(), publisher=publisher):
-                pass
+        ), make_sync_interface(cfg, ZMQConfig(), publisher=publisher):
+            pass
 
         assert "ready_event" in captured_kwargs
         ready = captured_kwargs["ready_event"]

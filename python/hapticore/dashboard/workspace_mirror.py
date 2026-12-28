@@ -81,7 +81,7 @@ class WorkspaceMirrorProcess(SpawnProcess):
         if sys.platform == "linux":
             os.environ["PYGLET_SHADOW_WINDOW"] = "0"
 
-        from psychopy import visual  # noqa: F811 — import ONLY here
+        from psychopy import visual  # import ONLY here
 
         from hapticore.display.scene_manager import SceneManager
 
@@ -357,7 +357,7 @@ class WorkspaceMirrorProcess(SpawnProcess):
 
     def _create_window(self, visual_module: Any) -> Window:
         """Create a PsychoPy Window from the dashboard configuration."""
-        from psychopy import monitors  # noqa: F811 — import ONLY here
+        from psychopy import monitors  # import ONLY here
 
         dash = self._dashboard_config
         disp = self._display_config

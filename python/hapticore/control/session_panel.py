@@ -92,7 +92,7 @@ class SessionPanel(QWidget):
             module = importlib.import_module(module_path)
             task_cls = getattr(module, class_name)
             task: BaseTask = task_cls()
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.exception("Error importing or constructing task %s", task_class_path)
             self._set_status(f"Error: {exc}", is_error=True)
             return
@@ -116,17 +116,17 @@ class SessionPanel(QWidget):
                 param_rng=session.param_rng,
             )
             controller.setup()
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.exception("Error during session start")
             if controller is not None:
                 try:
                     controller.teardown()
-                except Exception:  # noqa: BLE001
+                except Exception:
                     logger.exception("Error during controller teardown in cleanup")
             if session is not None:
                 try:
                     session.stop()
-                except Exception:  # noqa: BLE001
+                except Exception:
                     logger.exception("Error during session stop in cleanup")
             self._session = None
             self._controller = None
@@ -174,7 +174,7 @@ class SessionPanel(QWidget):
         self._controller.trial_manager.clear_stop_request()
         try:
             started = self._controller.start_first_trial()
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.exception("Error starting first trial — stopping session")
             self.stop_session()
             self._set_status("Error: could not start trials (see log)", is_error=True)
@@ -199,7 +199,7 @@ class SessionPanel(QWidget):
             return
         try:
             still_running = self._controller.tick()
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.exception("Error during tick — stopping session")
             self.stop_session()
             self._set_status("Error: tick failed (see log)", is_error=True)
@@ -249,21 +249,21 @@ class SessionPanel(QWidget):
         if self._session is not None and self._session.is_recording:
             try:
                 self._session.stop_recording()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.exception("Error stopping recording during session stop")
 
         # Teardown controller
         if self._controller is not None:
             try:
                 self._controller.teardown()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.exception("Error during controller teardown")
 
         # Stop session
         if self._session is not None:
             try:
                 self._session.stop()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.exception("Error during session stop")
 
         # Clear all refs

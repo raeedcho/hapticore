@@ -11,6 +11,7 @@ Tests cover:
 
 from __future__ import annotations
 
+import contextlib
 import json
 from pathlib import Path
 from typing import Any, Literal
@@ -1370,10 +1371,8 @@ class TestOrphanedLogger:
             if helper.is_alive():
                 helper.kill()
             if logger_pid is not None:
-                try:
+                with contextlib.suppress(ProcessLookupError):
                     os.kill(logger_pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
 
 
 class TestStopRecordingWaitsForLogger:
@@ -1435,18 +1434,17 @@ class TestStopRecordingWaitsForLogger:
             patch.object(
                 DataLoggerProcess, "request_shutdown", autospec=True,
                 side_effect=DataLoggerProcess.request_shutdown,
-            ) as spy,
+            ) as spy, SessionManager(self._config(tmp_path)) as mgr
         ):
-            with SessionManager(self._config(tmp_path)) as mgr:
-                mgr.start_recording()
-                seg_dir = mgr.current_segment_dir
-                assert seg_dir is not None
-                proc = mgr._data_logger_proc
-                assert proc is not None
-                mgr.stop_recording()
-                assert spy.call_count >= 1
-                assert not proc.is_alive()
-                session_dir = mgr.session_dir
+            mgr.start_recording()
+            seg_dir = mgr.current_segment_dir
+            assert seg_dir is not None
+            proc = mgr._data_logger_proc
+            assert proc is not None
+            mgr.stop_recording()
+            assert spy.call_count >= 1
+            assert not proc.is_alive()
+            session_dir = mgr.session_dir
         assert session_dir is not None
         log = (session_dir / "logs" / "data_logger.log").read_text()
         assert "shut down without a stop message" in log

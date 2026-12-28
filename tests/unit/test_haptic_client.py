@@ -21,7 +21,6 @@ from hapticore.haptic.client import HapticClient
 
 from ._haptic_server_fixture import fake_haptic_server
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -43,9 +42,9 @@ class TestLifecycle:
         with fake_haptic_server(state_addr, cmd_addr):
             client = HapticClient(state_addr, cmd_addr)
             client.connect()
-            assert client._connected  # noqa: SLF001
+            assert client._connected
             client.close()
-            assert not client._connected  # noqa: SLF001
+            assert not client._connected
 
     def test_use_before_connect_raises(self) -> None:
         state_addr, cmd_addr = _addresses()
@@ -83,8 +82,8 @@ class TestLifecycle:
         state_addr, cmd_addr = _addresses()
         with fake_haptic_server(state_addr, cmd_addr):
             with HapticClient(state_addr, cmd_addr) as client:
-                assert client._connected  # noqa: SLF001
-            assert not client._connected  # noqa: SLF001
+                assert client._connected
+            assert not client._connected
 
     def test_context_manager_on_exception(self) -> None:
         state_addr, cmd_addr = _addresses()
@@ -93,7 +92,7 @@ class TestLifecycle:
                 with HapticClient(state_addr, cmd_addr) as client:
                     raise ValueError("test error")
             # Client should still be closed after the exception
-            assert not client._connected  # noqa: SLF001
+            assert not client._connected
 
     def test_external_context_not_terminated(self) -> None:
         state_addr, cmd_addr = _addresses()
@@ -113,7 +112,7 @@ class TestLifecycle:
         with fake_haptic_server(state_addr, cmd_addr):
             client = HapticClient(state_addr, cmd_addr)
             client.connect()
-            internal_ctx = client._context  # noqa: SLF001
+            internal_ctx = client._context
             client.close()
             # The context should be closed/terminated
             assert internal_ctx.closed
@@ -302,27 +301,26 @@ class TestCommands:
             "fast_cmd": lambda _p: {"was_fast": True},
         }
 
-        with fake_haptic_server(state_addr, cmd_addr, handlers):
-            with HapticClient(
-                state_addr, cmd_addr,
-                command_timeout_ms=200,
-                heartbeat_interval_s=0.45,  # avoid heartbeat noise during the test
-            ) as client:
-                # cmd1: should time out (server takes 300 ms, timeout is 200 ms)
-                resp1 = client.send_command(
-                    Command(command_id="cmd1", method="slow_cmd", params={})
-                )
-                assert resp1.success is False
-                assert "timed out" in (resp1.error or "")
+        with fake_haptic_server(state_addr, cmd_addr, handlers), HapticClient(
+            state_addr, cmd_addr,
+            command_timeout_ms=200,
+            heartbeat_interval_s=0.45,  # avoid heartbeat noise during the test
+        ) as client:
+            # cmd1: should time out (server takes 300 ms, timeout is 200 ms)
+            resp1 = client.send_command(
+                Command(command_id="cmd1", method="slow_cmd", params={})
+            )
+            assert resp1.success is False
+            assert "timed out" in (resp1.error or "")
 
-                # Wait for the stale cmd1 response to land in the DEALER queue
-                slow_handler_started.get(timeout=2.0)  # server started the slow handler
-                time.sleep(0.15)  # enough for the 300 ms handler to finish and respond
+            # Wait for the stale cmd1 response to land in the DEALER queue
+            slow_handler_started.get(timeout=2.0)  # server started the slow handler
+            time.sleep(0.15)  # enough for the 300 ms handler to finish and respond
 
-                # cmd2: should get the fresh fast_cmd response, not cmd1's stale result
-                resp2 = client.send_command(
-                    Command(command_id="cmd2", method="fast_cmd", params={})
-                )
+            # cmd2: should get the fresh fast_cmd response, not cmd1's stale result
+            resp2 = client.send_command(
+                Command(command_id="cmd2", method="fast_cmd", params={})
+            )
 
         assert resp2.success is True
         assert resp2.result.get("was_fast") is True, (

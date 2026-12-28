@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
 from pydantic import ValidationError
 
 from hapticore.core.config import (
@@ -26,7 +25,6 @@ from hapticore.core.config import (
     SyncConfig,
     TaskConfig,
 )
-
 
 # ---------------------------------------------------------------------------
 # DashboardConfig validation

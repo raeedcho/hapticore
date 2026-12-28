@@ -21,7 +21,6 @@ from hapticore.sync import protocol
 from hapticore.sync.teensy_serial import TeensySerialClient
 from hapticore.sync.teensy_sync import TeensySync
 
-
 # ---------------------------------------------------------------------------
 # Protocol encoder tests
 # ---------------------------------------------------------------------------

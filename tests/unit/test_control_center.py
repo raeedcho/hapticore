@@ -18,10 +18,9 @@ import pytest
 
 pytest.importorskip("PyQt6.QtWidgets", exc_type=ImportError)
 
-from PyQt6.QtWidgets import QApplication, QComboBox, QTreeWidget, QTreeWidgetItem  # noqa: E402
+from PyQt6.QtWidgets import QApplication, QComboBox, QTreeWidget, QTreeWidgetItem
 
-from hapticore.control.config_panel import ConfigPanel, _populate_tree  # noqa: E402
-
+from hapticore.control.config_panel import ConfigPanel, _populate_tree
 
 # ---------------------------------------------------------------------------
 # Session-scoped QApplication fixture

@@ -159,7 +159,7 @@ class ControlCenterWindow(QMainWindow):
         self.session_panel.status_changed.connect(self.status_strip.set_session_status)
         self.recording_panel.status_changed.connect(self.status_strip.set_recording_status)
 
-    def closeEvent(self, a0: QCloseEvent | None) -> None:  # noqa: N802
+    def closeEvent(self, a0: QCloseEvent | None) -> None:
         """Close directly with no session; otherwise confirm and stop it first."""
         if a0 is None:
             return

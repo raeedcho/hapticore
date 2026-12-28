@@ -15,10 +15,9 @@ import pytest
 from hapticore.core.interfaces import NeuralRecordingInterface
 from hapticore.core.messages import TOPIC_SESSION
 from hapticore.core.messaging import EventBus, make_ipc_address
-from hapticore.recording.ripple_recording import RippleRecording
 from hapticore.recording.ripple_process import RippleProcess
+from hapticore.recording.ripple_recording import RippleRecording
 from hapticore.recording.xipppy_client import XipppyClient
-
 
 # ---------------------------------------------------------------------------
 # Fake xipppy module
@@ -434,7 +433,7 @@ class TestRippleProcessHandlers:
 
         trial_calls = [c for c in fake.calls if c[0] == "trial"]
         assert len(trial_calls) == 0
-    
+
     def test_start_recording_empty_file_name_base_is_ignored(self) -> None:
         proc, fake = self._make_process()
 

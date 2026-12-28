@@ -14,12 +14,12 @@ import pytest
 
 pytest.importorskip("PyQt6.QtWidgets", exc_type=ImportError)
 
-from PyQt6.QtGui import QCloseEvent  # noqa: E402
-from PyQt6.QtWidgets import QApplication, QMessageBox  # noqa: E402
+from PyQt6.QtGui import QCloseEvent
+from PyQt6.QtWidgets import QApplication, QMessageBox
 
-from hapticore.control import app as app_module  # noqa: E402
-from hapticore.control.app import ControlCenterWindow, make_excepthook  # noqa: E402
-from hapticore.control.recording_panel import RecordingPanel  # noqa: E402
+from hapticore.control import app as app_module
+from hapticore.control.app import ControlCenterWindow, make_excepthook
+from hapticore.control.recording_panel import RecordingPanel
 
 _CONFIGS = Path(__file__).resolve().parents[2] / "configs"
 _ERROR_TEXT = "Error: unexpected error (see log)"
@@ -64,7 +64,7 @@ def _bind_running_session(window: ControlCenterWindow) -> MagicMock:
 def _raise_at_site(exc: BaseException) -> tuple[type[BaseException], BaseException, object]:
     try:
         raise exc  # one fixed raise site
-    except BaseException:  # noqa: BLE001
+    except BaseException:
         return sys.exc_info()  # type: ignore[return-value]
 
 
@@ -102,7 +102,7 @@ class TestExcepthook:
         def capture(fn: object, exc: BaseException) -> tuple[object, ...]:
             try:
                 fn(exc)  # type: ignore[operator]
-            except BaseException:  # noqa: BLE001
+            except BaseException:
                 return sys.exc_info()
             raise AssertionError("unreachable")
 

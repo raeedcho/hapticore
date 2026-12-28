@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import platform
 
 import pytest
@@ -15,7 +16,5 @@ def _flip_after_test(request: pytest.FixtureRequest) -> object:
         return
     if "win" in request.fixturenames:
         win = request.getfixturevalue("win")
-        try:
+        with contextlib.suppress(Exception):
             win.flip()
-        except Exception:
-            pass

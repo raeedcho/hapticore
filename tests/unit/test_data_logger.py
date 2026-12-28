@@ -1434,7 +1434,7 @@ class TestStopRecordingWaitsForLogger:
             patch.object(
                 DataLoggerProcess, "request_shutdown", autospec=True,
                 side_effect=DataLoggerProcess.request_shutdown,
-            ) as spy,SessionManager(self._config(tmp_path)) as mgr
+            ) as spy, SessionManager(self._config(tmp_path)) as mgr
         ):
             mgr.start_recording()
             seg_dir = mgr.current_segment_dir

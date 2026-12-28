@@ -173,7 +173,7 @@ class StatusDashboardProcess(SpawnProcess):
     # Child-process entry point
     # ------------------------------------------------------------------
 
-    def run(self) -> None:
+    def run(self) -> None:  # long but intentional (Qt loop)
         """Entry point executed in the child process.
 
         All PyQt6 imports live here.  Creates the QApplication and UI, then
@@ -404,7 +404,7 @@ class StatusDashboardProcess(SpawnProcess):
             )
 
         # ---- ZMQ poll callback ---------------------------------------------
-        def poll_zmq() -> None:
+        def poll_zmq() -> None:  # event-dispatch fan-out
             nonlocal trial_items
 
             for msg in drain_sub_messages(event_sub):

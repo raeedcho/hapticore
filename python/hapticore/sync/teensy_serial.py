@@ -50,9 +50,9 @@ class TeensySerialClient:
         if self._injected_module is not None:
             self._module = self._injected_module
         else:
-            import serial as _serial
+            import serial as _serial  # lazy by design
             self._module = _serial
-        assert self._module is not None
+        assert self._module is not None  # unreachable; narrows type
         self._serial = self._module.Serial(
             port=self._port,
             baudrate=self._baud,

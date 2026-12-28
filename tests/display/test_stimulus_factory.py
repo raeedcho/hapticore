@@ -20,7 +20,7 @@ from hapticore.display.stimulus_factory import (
 
 @pytest.fixture(scope="module")
 def win():
-    from psychopy import monitors
+    from psychopy import monitors  # import ONLY here
 
     mon = monitors.Monitor("test")
     mon.setWidth(53.0)

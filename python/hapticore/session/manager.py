@@ -52,6 +52,7 @@ from hapticore.session.receipt_io import (
     write_json_atomic,
 )
 from hapticore.sync import make_sync_interface
+from hapticore.tasks.base import ParamSpec
 from hapticore.tasks.trial_manager import TrialManager
 
 logger = logging.getLogger(__name__)
@@ -476,7 +477,7 @@ class SessionManager:
     ) -> None:
         """Begin a recording segment.
 
-        Creates a segment directory with behavior/, sync/, and (if Ripple
+        Creates a segment directory with behavior/ and (if Ripple
         is configured) neural/ripple/ subdirectories. Starts
         DataLoggerProcess with segment-specific paths, then publishes
         session control messages to start sync, camera trigger, and
@@ -543,7 +544,6 @@ class SessionManager:
 
         # Create segment directory tree
         (segment_dir / "behavior").mkdir(parents=True)
-        (segment_dir / "sync").mkdir(parents=True)
         if self._config.recording.ripple is not None:
             (segment_dir / "neural" / "ripple").mkdir(parents=True)
 
@@ -822,7 +822,7 @@ class SessionManager:
     def _create_session_dirs(self) -> Path:
         """Create the session directory. Returns the session_dir.
 
-        Subdirectories (behavior/, sync/, neural/) are created per-segment
+        Subdirectories (behavior/, neural/) are created per-segment
         in start_recording(), not at session level.
         """
         if self._session_id is None:
@@ -1180,6 +1180,27 @@ class SessionManager:
             for name, code in sorted(codes.items(), key=lambda item: item[1])
         ]
 
+    def _build_param_specs(self) -> list[dict[str, Any]]:
+        """Describe each task parameter, sorted by name, for receipts.
+
+        ``default`` is left out: ``config_snapshot`` and the recorded
+        parameter values already say what was used.
+        """
+        specs: dict[str, ParamSpec] = self._task_class().PARAMS
+        return [
+            {
+                "name": name,
+                "type": spec.type.__name__,
+                "unit": spec.unit,
+                "description": spec.description,
+                "min": spec.min,
+                "max": spec.max,
+                "randomizable": spec.randomizable,
+                "editable": spec.editable,
+            }
+            for name, spec in sorted(specs.items())
+        ]
+
     def _build_hardware_info(self) -> dict[str, Any]:
         """Build hardware and recording systems dict for receipts.
 
@@ -1262,6 +1283,7 @@ class SessionManager:
             },
             "hardware": self._build_hardware_info(),
             "event_codes": self._build_event_codes(),
+            "param_specs": self._build_param_specs(),
         })
 
         receipt_path = seg.directory / "segment_receipt.json"
@@ -1330,6 +1352,7 @@ class SessionManager:
             "trial_summary": self._trial_manager.get_summary() if complete else None,
             "hardware": self._build_hardware_info(),
             "event_codes": self._build_event_codes(),
+            "param_specs": self._build_param_specs(),
         }
 
         receipt_path = self._session_dir / "session_receipt.json"

@@ -27,10 +27,12 @@ from hapticore.io import (
 from hapticore.io.errors import check_supported_version
 
 SESSION_ID = "ses-20260101_001"
+# The synthetic fixtures are version-1 recordings (no param_specs).
+FIXTURE_VERSION = 1
 
 
 def _write_tsv(path: Path, name: str, rows: list[list[str]]) -> None:
-    header = snapshot(DATA_FORMAT_VERSION)["tsv_headers"][name]
+    header = snapshot(FIXTURE_VERSION)["tsv_headers"][name]
     lines = ["\t".join(header)] + ["\t".join(r) for r in rows]
     path.write_text("\n".join(lines) + "\n")
 
@@ -64,7 +66,7 @@ def _make_segment(session_dir: Path, label: str, *, complete: bool = True) -> Pa
     ])
     (behavior / f"{prefix}haptic.msgpack").write_bytes(b"")
     (seg / "segment_receipt.json").write_text(json.dumps({
-        "data_format_version": DATA_FORMAT_VERSION,
+        "data_format_version": FIXTURE_VERSION,
         "label": label,
         "complete": complete,
         "event_codes": [
@@ -84,7 +86,7 @@ def session_dir(tmp_path: Path) -> Path:
         ["3.0", "2026-01-01T00:00:03+00:00", "0", "seg-001", "hello"],
     ])
     (d / "session_receipt.json").write_text(json.dumps({
-        "data_format_version": DATA_FORMAT_VERSION, "complete": True,
+        "data_format_version": FIXTURE_VERSION, "complete": True,
     }))
     _make_segment(d, "seg-001")
     return d
@@ -92,7 +94,7 @@ def session_dir(tmp_path: Path) -> Path:
 
 def test_tables_have_expected_columns_and_types(session_dir: Path) -> None:
     seg = load_segment(session_dir / "seg-001")
-    headers = snapshot(DATA_FORMAT_VERSION)["tsv_headers"]
+    headers = snapshot(FIXTURE_VERSION)["tsv_headers"]
     for name in ("events", "trials", "params", "display", "fields", "audio", "teensy_commands"):
         assert list(getattr(seg, name).columns) == headers[f"{name}.tsv"]
 
@@ -134,7 +136,7 @@ def test_segment_properties(session_dir: Path) -> None:
     seg = load_segment(session_dir / "seg-001")
     assert seg.label == "seg-001"
     assert seg.complete is True
-    assert seg.data_format_version == DATA_FORMAT_VERSION
+    assert seg.data_format_version == FIXTURE_VERSION
     assert seg.event_codes == {12: "FIXATE", 13: "REACH"}
     assert seg.config == {"task": {"seed": 7}}
     assert seg.receipt["label"] == "seg-001"
@@ -161,7 +163,7 @@ def test_unknown_version_is_refused(session_dir: Path) -> None:
     receipt = json.loads(receipt_path.read_text())
     receipt["data_format_version"] = 99
     receipt_path.write_text(json.dumps(receipt))
-    with pytest.raises(UnsupportedFormatError, match=r"99.*\[1\]"):
+    with pytest.raises(UnsupportedFormatError, match=r"99.*\[1, 2\]"):
         load_segment(session_dir / "seg-001")
 
     session_receipt = session_dir / "session_receipt.json"
@@ -252,3 +254,37 @@ def test_fractional_integer_cell_is_a_format_mismatch(session_dir: Path) -> None
 
 def test_snapshot_loads_from_package() -> None:
     assert snapshot(DATA_FORMAT_VERSION)["data_format_version"] == DATA_FORMAT_VERSION
+
+
+def test_version_1_recording_has_no_param_specs(session_dir: Path) -> None:
+    assert load_segment(session_dir / "seg-001").param_specs is None
+    assert load_session(session_dir).param_specs is None
+
+
+def test_version_2_param_specs_are_keyed_by_name(session_dir: Path) -> None:
+    entries: list[dict[str, object]] = [
+        {"name": "a_param", "type": "float", "unit": "s", "description": "A",
+         "min": 0.0, "max": 1.0, "randomizable": True, "editable": True},
+        {"name": "b_param", "type": "int", "unit": "", "description": "",
+         "min": None, "max": None, "randomizable": False, "editable": False},
+    ]
+    for path in (
+        session_dir / "session_receipt.json",
+        session_dir / "seg-001" / "segment_receipt.json",
+    ):
+        receipt = json.loads(path.read_text())
+        receipt["data_format_version"] = 2
+        receipt["param_specs"] = entries
+        path.write_text(json.dumps(receipt))
+    expected = {e["name"]: e for e in entries}
+    assert load_segment(session_dir / "seg-001").param_specs == expected
+    assert load_session(session_dir).param_specs == expected
+
+
+def test_version_3_is_refused(session_dir: Path) -> None:
+    path = session_dir / "seg-001" / "segment_receipt.json"
+    receipt = json.loads(path.read_text())
+    receipt["data_format_version"] = 3
+    path.write_text(json.dumps(receipt))
+    with pytest.raises(UnsupportedFormatError, match="3"):
+        load_segment(session_dir / "seg-001")

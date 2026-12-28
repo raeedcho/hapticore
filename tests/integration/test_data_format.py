@@ -67,6 +67,7 @@ def _describe(session_dir: Path, session_id: str, segment: str) -> dict[str, Any
         "session_receipt_keys": sorted(session_receipt),
         "segment_receipt_keys": sorted(segment_receipt),
         "event_codes_entry_keys": sorted(segment_receipt["event_codes"][0]),
+        "param_specs_entry_keys": sorted(segment_receipt["param_specs"][0]),
         "software_keys": sorted(segment_receipt["software"]),
         "clocks_keys": sorted(segment_receipt["clocks"]),
         "timing_keys": sorted(segment_receipt["timing"]),

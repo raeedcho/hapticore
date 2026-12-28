@@ -225,7 +225,7 @@ Host time is the anchor (ADR-025). Every behavior file is stamped on the host's 
 ├── notes.tsv                           # experimenter notes (timestamp_s, time_utc, trial_number, segment, text), written by SessionManager
 ├── logs/                               # one file per process: main.log, display.log, sync.log, ripple.log, data_logger.log, status_dashboard.log, workspace_mirror.log, haptic_server.log
 └── {segment}/                          # seg-001, seg-002, … or a custom label
-    ├── segment_receipt.json            # written at segment start (complete: false), rewritten at stop (complete: true): data_format_version, software, clock pairs, event codes, config snapshot, trial summary, and recording settings for this segment
+    ├── segment_receipt.json            # written at segment start (complete: false), rewritten at stop (complete: true): data_format_version, software, clock pairs, event codes, parameter specs, config snapshot, trial summary, and recording settings for this segment
     ├── behavior/
     │   ├── *_events.tsv                # all state transitions and events (timestamp, trial, msg_type, name, event_code, trigger for states, data as JSON for events)
     │   ├── *_trials.tsv                # per-trial summary, including the parameter values each trial used
@@ -235,13 +235,12 @@ Host time is the anchor (ADR-025). Every behavior file is stamped on the host's 
     │   ├── *_audio.tsv                 # one row per audio cue played (time, cue); header only with mock audio
     │   ├── *_teensy_commands.tsv       # one row per line written to the Teensy (time, sequence, command); header only with mock sync
     │   └── *_haptic.msgpack            # every HapticState as published (msgpack maps)
-    ├── neural/
-    │   ├── ripple/                     # Trellis NEV/NS* files (created when Ripple is configured)
-    │   └── spikeglx/                   # SpikeGLX binary files (planned)
-    └── sync/                           # unused and empty; removed with the next format version (ADR-025)
+    └── neural/
+        ├── ripple/                     # Trellis NEV/NS* files (created when Ripple is configured)
+        └── spikeglx/                   # SpikeGLX binary files (planned)
 ```
 
-Both receipts carry `data_format_version` (`DATA_FORMAT_VERSION` in `hapticore/data_format/__init__.py`, currently 1), `software` (`hapticore_version`, and `git_commit` and `git_dirty`, which are `null` when git or the repository is unavailable), and `clocks`: `start` and `stop` pairs of `monotonic_s` and `utc` read back to back, with `stop` `null` until the receipt is complete. Receipts are written atomically (temporary file, then `os.replace()`). `tests/integration/test_data_format.py` compares the files, TSV headers, and receipt keys of a mock session with `hapticore/data_format/v{N}.json` and fails on any structural change without a version bump.
+Both receipts carry `data_format_version` (`DATA_FORMAT_VERSION` in `hapticore/data_format/__init__.py`, currently 2), `software` (`hapticore_version`, and `git_commit` and `git_dirty`, which are `null` when git or the repository is unavailable), and `clocks`: `start` and `stop` pairs of `monotonic_s` and `utc` read back to back, with `stop` `null` until the receipt is complete. Both receipts also carry `event_codes` and `param_specs`: one entry per task parameter, sorted by name, with `name`, `type` (the type's name, such as `"float"`), `unit`, `description`, `min`, `max`, `randomizable`, and `editable` (`default` is left out, since `config_snapshot` and the recorded values say what was used). Version 2 added `param_specs` and dropped the empty `sync/` directory; `hapticore.io` reads versions 1 and 2, and `param_specs` is `None` for a version-1 recording. Receipts are written atomically (temporary file, then `os.replace()`). `tests/integration/test_data_format.py` compares the files, TSV headers, and receipt keys of a mock session with `hapticore/data_format/v{N}.json` and fails on any structural change without a version bump.
 
 **Reading sessions.** `hapticore.io` reads a session directory: one reader per TSV, `read_receipt()`, and the lazy `Segment` and `Session` objects (`load_session()`, `load_segment()`). It checks each receipt's `data_format_version` and each TSV header against the snapshot, and needs the `io` extra (pandas). It imports no rig-only modules. See ADR-025 for the layers that follow (clock alignment, NWB export).
 

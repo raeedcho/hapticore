@@ -16,7 +16,7 @@ import json
 from importlib import resources
 from typing import Any
 
-DATA_FORMAT_VERSION = 1
+DATA_FORMAT_VERSION = 2
 
 
 def snapshot(version: int) -> dict[str, Any]:

@@ -49,6 +49,14 @@ def _load_receipt(directory: Path, file_name: str, what: str) -> dict[str, Any]:
     return receipt
 
 
+def _param_specs(receipt: dict[str, Any]) -> dict[str, dict[str, Any]] | None:
+    """The receipt's ``param_specs`` keyed by name; ``None`` for version 1."""
+    entries = receipt.get("param_specs")
+    if entries is None:
+        return None
+    return {str(entry["name"]): dict(entry) for entry in entries}
+
+
 class Segment:
     """One recording segment, from its directory (``seg-001``, …).
 
@@ -111,6 +119,11 @@ class Segment:
                 f"{self.path / _SEGMENT_RECEIPT} has no 'event_codes'"
             ) from None
         return {int(entry["code"]): str(entry["name"]) for entry in entries}
+
+    @cached_property
+    def param_specs(self) -> dict[str, dict[str, Any]] | None:
+        """Each task parameter's spec keyed by name; ``None`` for a version-1 recording."""
+        return _param_specs(self.receipt)
 
     def _table_path(self, name: str) -> Path:
         """Find ``behavior/*_{name}.tsv``; the writer prefixes the session and label."""
@@ -183,6 +196,11 @@ class Session:
     @property
     def complete(self) -> bool:
         return bool(self.receipt.get("complete", False))
+
+    @cached_property
+    def param_specs(self) -> dict[str, dict[str, Any]] | None:
+        """Each task parameter's spec keyed by name; ``None`` for a version-1 recording."""
+        return _param_specs(self.receipt)
 
     @cached_property
     def notes(self) -> pd.DataFrame:

@@ -6,7 +6,7 @@ and update delegation using mocked Window and StimulusFactory.
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -309,7 +309,7 @@ class TestRuntimeCursorToggle:
 
     def test_hidden_state_persists_across_clear(self) -> None:
         """clear() destroys the cursor stim but _cursor_hidden persists.
-        
+
         The next set_cursor_position recreates the cursor, but draw_all
         still skips it because the task hasn't called set_cursor_visible(True).
         """

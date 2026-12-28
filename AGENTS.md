@@ -12,7 +12,7 @@ The environment is already set up: locally by the human, in Copilot's cloud by .
 
 | Check | Command |
 |---|---|
-| Lint | `pixi run lint` (ruff on `python/`) |
+| Lint | `pixi run lint` (ruff on `python/` and `tests/`) |
 | Types | `pixi run typecheck` (mypy: `--strict` on `python/hapticore`, lenient on `tests/`) |
 | Python tests | `pixi run test` (unit + integration); while iterating, `pixi run pytest tests/unit/test_x.py -q` |
 | C++ (mock) | `pixi run mock-cpp` (build and test the `dev-mock` preset) |

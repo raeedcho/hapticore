@@ -10,9 +10,9 @@ import pytest
 
 pytest.importorskip("PyQt6.QtWidgets", exc_type=ImportError)
 
-from PyQt6.QtWidgets import QApplication, QListWidgetItem  # noqa: E402
+from PyQt6.QtWidgets import QApplication, QListWidgetItem
 
-from hapticore.control.notes_panel import NotesPanel  # noqa: E402
+from hapticore.control.notes_panel import NotesPanel
 
 
 @pytest.fixture(scope="session")

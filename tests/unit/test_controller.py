@@ -10,17 +10,15 @@ import msgpack
 import pytest
 import zmq
 
+from hapticore.audio.mock import MockAudio
 from hapticore.core.messages import (
     TOPIC_EVENT,
     Command,
     CommandResponse,
-    ParamUpdate,
     StateTransition,
-    serialize,
 )
 from hapticore.core.messaging import EventPublisher, EventSubscriber, make_ipc_address
 from hapticore.display.mock import MockDisplay
-from hapticore.audio.mock import MockAudio
 from hapticore.haptic.mock import MockHapticInterface
 from hapticore.sync.mock import MockSync
 from hapticore.tasks.base import BaseTask, ParamSpec

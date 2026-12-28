@@ -8,10 +8,10 @@ from typing import Any
 
 import zmq
 
+from hapticore.audio.mock import MockAudio
 from hapticore.core.messages import HapticState
 from hapticore.core.messaging import EventPublisher, make_ipc_address
 from hapticore.display.mock import MockDisplay
-from hapticore.audio.mock import MockAudio
 from hapticore.haptic.mock import MockHapticInterface
 from hapticore.sync.mock import MockSync
 from hapticore.tasks.controller import TaskController
@@ -173,7 +173,9 @@ class TestCupTaskCompositeFields:
         try:
             assert task.state == "move_to_left"
             cmd_params = _last_field_command(haptic)
-            children = _assert_composite_contains(cmd_params, ["channel", "null", "workspace_limit"])
+            children = _assert_composite_contains(
+                cmd_params, ["channel", "null", "workspace_limit"]
+            )
             assert children["channel"]["axes"] == [1, 2]
         finally:
             controller.teardown()
@@ -256,7 +258,9 @@ class TestCupTaskCompositeFields:
             assert task.state == "success"
 
             cmd_params = _last_field_command(haptic)
-            children = _assert_composite_contains(cmd_params, ["channel", "null", "workspace_limit"])
+            children = _assert_composite_contains(
+                cmd_params, ["channel", "null", "workspace_limit"]
+            )
             assert children["channel"]["axes"] == [1, 2]
         finally:
             controller.teardown()

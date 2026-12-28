@@ -86,7 +86,7 @@ class DisplayProcess(multiprocessing.Process):
         if sys.platform == "linux":
             os.environ["PYGLET_SHADOW_WINDOW"] = "0"
 
-        from psychopy import visual  # noqa: F811 — import ONLY here
+        from psychopy import visual
 
         from hapticore.display.photodiode import PhotodiodePatch, remap_corner_for_mirror
         from hapticore.display.scene_manager import SceneManager
@@ -349,7 +349,7 @@ class DisplayProcess(multiprocessing.Process):
 
     def _create_window(self, visual_module: Any) -> Window:
         """Create a PsychoPy Window from the display configuration."""
-        from psychopy import monitors  # noqa: F811 — import ONLY here
+        from psychopy import monitors
 
         cfg = self._display_config
         mon = monitors.Monitor("hapticore")

@@ -48,7 +48,7 @@ class TestCLIGraphTask:
             )
             _graph_task(args)
 
-            with open(output_path, "r") as f:
+            with open(output_path) as f:
                 content = f.read()
             assert "<svg" in content, "Output is not a valid SVG file"
         finally:

@@ -1,4 +1,4 @@
-"""Unit tests for SessionPanel, SessionManager new properties, and TrialManager.clear_stop_request."""
+"""Unit tests for SessionPanel, SessionManager properties, TrialManager.clear_stop_request."""
 
 from __future__ import annotations
 
@@ -10,14 +10,13 @@ import pytest
 
 pytest.importorskip("PyQt6.QtWidgets", exc_type=ImportError)
 
-from PyQt6.QtWidgets import QApplication  # noqa: E402
+from PyQt6.QtWidgets import QApplication
 
-from hapticore.core.config import ExperimentConfig, load_config  # noqa: E402
-from hapticore.control.app import ControlCenterWindow  # noqa: E402
-from hapticore.control.session_panel import SessionPanel  # noqa: E402
-from hapticore.session import SessionManager  # noqa: E402
-from hapticore.tasks.trial_manager import TrialManager  # noqa: E402
-
+from hapticore.control.app import ControlCenterWindow
+from hapticore.control.session_panel import SessionPanel
+from hapticore.core.config import ExperimentConfig, load_config
+from hapticore.session import SessionManager
+from hapticore.tasks.trial_manager import TrialManager
 
 # ---------------------------------------------------------------------------
 # Session-scoped QApplication fixture (same pattern as test_control_center.py)

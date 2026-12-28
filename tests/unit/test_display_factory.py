@@ -11,10 +11,10 @@ from unittest.mock import MagicMock, patch
 import pytest
 import zmq
 
-from hapticore.display import MockDisplay, make_display_interface
 from hapticore.core.config import DisplayConfig, ZMQConfig
 from hapticore.core.interfaces import DisplayInterface
 from hapticore.core.messaging import EventPublisher, make_ipc_address
+from hapticore.display import MockDisplay, make_display_interface
 
 
 @pytest.fixture
@@ -61,15 +61,14 @@ class TestMakeDisplayInterface:
 
         with patch(
             "hapticore.display.process.DisplayProcess", return_value=fake_proc,
-        ), patch("hapticore.display.factory._wait_for_display_ready"):
-            with make_display_interface(
-                cfg, ZMQConfig(), publisher=publisher,
-            ) as display:
-                from hapticore.display.client import DisplayClient
-                assert isinstance(display, DisplayClient)
-                assert isinstance(display, DisplayInterface)
-                fake_proc.start.assert_called_once()
-                fake_proc.request_shutdown.assert_not_called()  # not yet
+        ), patch("hapticore.display.factory._wait_for_display_ready"), make_display_interface(
+            cfg, ZMQConfig(), publisher=publisher,
+        ) as display:
+            from hapticore.display.client import DisplayClient
+            assert isinstance(display, DisplayClient)
+            assert isinstance(display, DisplayInterface)
+            fake_proc.start.assert_called_once()
+            fake_proc.request_shutdown.assert_not_called()  # not yet
 
         # After context exit, shutdown ran.
         fake_proc.request_shutdown.assert_called_once()
@@ -87,11 +86,10 @@ class TestMakeDisplayInterface:
 
         with patch(
             "hapticore.display.process.DisplayProcess", return_value=fake_proc,
-        ), patch("hapticore.display.factory._wait_for_display_ready"):
-            with make_display_interface(
-                cfg, ZMQConfig(), publisher=publisher,
-            ):
-                pass
+        ), patch("hapticore.display.factory._wait_for_display_ready"), make_display_interface(
+            cfg, ZMQConfig(), publisher=publisher,
+        ):
+            pass
 
         fake_proc.terminate.assert_called_once()
         assert fake_proc.join.call_count == 2  # once after request_shutdown, once after terminate
@@ -113,11 +111,10 @@ class TestMakeDisplayInterface:
 
         with patch(
             "hapticore.display.process.DisplayProcess", side_effect=capture,
-        ), patch("hapticore.display.factory._wait_for_display_ready"):
-            with make_display_interface(
-                cfg, ZMQConfig(), publisher=publisher, mouse_queue=queue,
-            ):
-                pass
+        ), patch("hapticore.display.factory._wait_for_display_ready"), make_display_interface(
+            cfg, ZMQConfig(), publisher=publisher, mouse_queue=queue,
+        ):
+            pass
 
         assert captured_kwargs.get("mouse_queue") is queue
         assert captured_kwargs.get("headless") is False
@@ -143,12 +140,10 @@ class TestMakeDisplayInterface:
 
         with patch(
             "hapticore.display.process.DisplayProcess", return_value=fake_proc,
+        ), pytest.raises(OSError, match="simulated startup failure"), make_display_interface(
+            cfg, ZMQConfig(), publisher=publisher,
         ):
-            with pytest.raises(OSError, match="simulated startup failure"):
-                with make_display_interface(
-                    cfg, ZMQConfig(), publisher=publisher,
-                ):
-                    pass
+            pass
 
         # Cleanup branch must NOT have called join/terminate on the
         # unstarted process — those would raise AssertionError and mask

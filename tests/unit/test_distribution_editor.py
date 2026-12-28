@@ -10,15 +10,15 @@ import pytest
 
 pytest.importorskip("PyQt6.QtWidgets", exc_type=ImportError)
 
-from PyQt6.QtWidgets import QApplication  # noqa: E402
+from PyQt6.QtWidgets import QApplication
 
-from hapticore.control.distribution_editor import (  # noqa: E402
+from hapticore.control.distribution_editor import (
     DISTRIBUTION_FIELDS,
     DISTRIBUTION_LABELS,
     DistributionEditor,
 )
-from hapticore.core import distributions  # noqa: E402
-from hapticore.tasks.base import ParamSpec  # noqa: E402
+from hapticore.core import distributions
+from hapticore.tasks.base import ParamSpec
 
 _FLOAT = ParamSpec(type=float, default=0.5, min=0.0, max=10.0, randomizable=True)
 _INT = ParamSpec(type=int, default=3, min=0, max=10, randomizable=True)

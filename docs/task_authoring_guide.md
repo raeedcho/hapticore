@@ -337,8 +337,7 @@ Tasks can play named audio cues via `self.audio.play_cue("name")`. Cues are pre-
 audio:
   cues:
     go_cue: "assets/audio/go_cue.wav"
-    click:  "assets/audio/click.wav"
-    error:  "assets/audio/error_buzz.wav"
+    click:  "assets/audio/Monkey_Click.wav"
 ```
 
 The `audio.backend` field is set in the rig config (`rig2.yaml` and `dev-mouse.yaml` use `sounddevice`; `ci.yaml` uses `mock`). Experiment YAMLs only need to specify `audio.cues`.

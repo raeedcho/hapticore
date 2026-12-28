@@ -13,12 +13,12 @@ import pytest
 
 pytest.importorskip("psychopy")
 
-import msgpack  # noqa: E402
-import zmq  # noqa: E402
+import msgpack
+import zmq
 
-from hapticore.core.config import DisplayConfig, ZMQConfig  # noqa: E402
-from hapticore.core.messages import TOPIC_DISPLAY, TOPIC_EVENT, TOPIC_STATE  # noqa: E402
-from hapticore.core.messaging import make_ipc_address  # noqa: E402
+from hapticore.core.config import DisplayConfig, ZMQConfig
+from hapticore.core.messages import TOPIC_DISPLAY, TOPIC_EVENT, TOPIC_STATE
+from hapticore.core.messaging import make_ipc_address
 
 
 def _make_zmq_config() -> ZMQConfig:

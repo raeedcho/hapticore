@@ -11,21 +11,21 @@ import pytest
 
 pytest.importorskip("PyQt6.QtWidgets", exc_type=ImportError)
 
-from PyQt6.QtWidgets import QApplication, QLineEdit  # noqa: E402
+from PyQt6.QtWidgets import QApplication, QLineEdit
 
-from hapticore.audio.mock import MockAudio  # noqa: E402
-from hapticore.control.distribution_editor import DistributionEditor  # noqa: E402
-from hapticore.control.params_panel import (  # noqa: E402
+from hapticore.audio.mock import MockAudio
+from hapticore.control.distribution_editor import DistributionEditor
+from hapticore.control.params_panel import (
     ParamsPanel,
     compact_value,
     format_value,
 )
-from hapticore.display.mock import MockDisplay  # noqa: E402
-from hapticore.haptic.mock import MockHapticInterface  # noqa: E402
-from hapticore.sync.mock import MockSync  # noqa: E402
-from hapticore.tasks.center_out import CenterOutTask  # noqa: E402
-from hapticore.tasks.controller import TaskController  # noqa: E402
-from hapticore.tasks.trial_manager import TrialManager  # noqa: E402
+from hapticore.display.mock import MockDisplay
+from hapticore.haptic.mock import MockHapticInterface
+from hapticore.sync.mock import MockSync
+from hapticore.tasks.center_out import CenterOutTask
+from hapticore.tasks.controller import TaskController
+from hapticore.tasks.trial_manager import TrialManager
 
 _UNIFORM = {"type": "uniform", "low": 0.3, "high": 0.7}
 

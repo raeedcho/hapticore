@@ -1167,7 +1167,7 @@ class SessionManager:
 
     def _task_class(self) -> Any:
         """Import and return the configured task class."""
-        import importlib  # noqa: PLC0415
+        import importlib
 
         module_path, class_name = self._config.task.task_class.rsplit(".", 1)
         return getattr(importlib.import_module(module_path), class_name)

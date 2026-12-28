@@ -49,7 +49,16 @@ target-version = "py311"
 src = ["python"]
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "UP", "B", "SIM"]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF100"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["hapticore", "tests"]
+
+[tool.ruff.lint.per-file-ignores]
+# SIM117 (nested `with`) fights pytest idioms: tests stack `patch(...)` / `pytest.raises(...)`
+# contexts deliberately so the setup and the asserted-raising block stay visually separate,
+# and merging them pushes lines past the 100-column limit.
+"tests/**" = ["SIM117"]
 
 [tool.mypy]
 python_version = "3.11"

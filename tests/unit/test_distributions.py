@@ -331,7 +331,7 @@ class TestMagnitudeLimits:
         rng = random.Random(0)
         draws = [dist.sample(rng) for _ in range(N_DRAWS)]
         assert all(math.isfinite(x) for x in draws)
-        at_bound = sum(1 for x in draws if x == low or x == high)
+        at_bound = sum(1 for x in draws if x in (low, high))
         assert at_bound < 0.01 * N_DRAWS
 
     @pytest.mark.parametrize("weight", [L, S])

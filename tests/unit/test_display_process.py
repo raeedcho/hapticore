@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import ctypes.util
 import math
@@ -819,10 +820,8 @@ class TestShadowWindowEnv:
                     with unittest.mock.patch(
                         "hapticore.display.process.restore_pointer_focus"
                     ):
-                        try:
+                        with contextlib.suppress(KeyboardInterrupt):
                             proc.run()
-                        except KeyboardInterrupt:
-                            pass
 
     def test_shadow_window_disabled_on_linux(self) -> None:
         """run() sets PYGLET_SHADOW_WINDOW=0 on Linux."""
@@ -865,12 +864,11 @@ class TestRestorePointerFocus:
     def test_restore_pointer_focus_no_op_on_non_linux(self) -> None:
         """restore_pointer_focus() is a no-op on non-Linux platforms."""
         from hapticore.display._x11 import restore_pointer_focus
-        with unittest.mock.patch("sys.platform", "darwin"):
-            with unittest.mock.patch.object(
-                ctypes.util, "find_library"
-            ) as mock_find:
-                restore_pointer_focus()
-                mock_find.assert_not_called()
+        with unittest.mock.patch("sys.platform", "darwin"), unittest.mock.patch.object(
+            ctypes.util, "find_library"
+        ) as mock_find:
+            restore_pointer_focus()
+            mock_find.assert_not_called()
 
     def test_restore_pointer_focus_x11_sequence(self) -> None:
         """restore_pointer_focus() calls XOpenDisplay → XSetInputFocus → XFlush → XCloseDisplay."""
@@ -880,14 +878,12 @@ class TestRestorePointerFocus:
         mock_display = MagicMock()
         mock_x11.XOpenDisplay.return_value = mock_display
 
-        with unittest.mock.patch("sys.platform", "linux"):
-            with unittest.mock.patch.object(
-                ctypes.util, "find_library", return_value="libX11.so.6"
-            ):
-                with unittest.mock.patch.object(
-                    ctypes.cdll, "LoadLibrary", return_value=mock_x11
-                ):
-                    restore_pointer_focus()
+        with unittest.mock.patch("sys.platform", "linux"), unittest.mock.patch.object(
+            ctypes.util, "find_library", return_value="libX11.so.6"
+        ), unittest.mock.patch.object(
+            ctypes.cdll, "LoadLibrary", return_value=mock_x11
+        ):
+            restore_pointer_focus()
 
         mock_x11.XOpenDisplay.assert_called_once_with(None)
         mock_x11.XSetInputFocus.assert_called_once()

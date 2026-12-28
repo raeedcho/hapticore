@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import multiprocessing
 import multiprocessing.queues
 import subprocess
@@ -18,8 +19,11 @@ from hapticore.core.config import DhdConfig, HapticConfig, ZMQConfig
 from hapticore.core.interfaces import HapticInterface
 from hapticore.core.messages import TOPIC_STATE
 from hapticore.core.messaging import make_ipc_address
-from hapticore.haptic import HapticClient, make_haptic_interface
-from hapticore.haptic import _haptic_server_alive  # noqa: PLC2701 — testing internal probe directly
+from hapticore.haptic import (
+    HapticClient,
+    _haptic_server_alive,
+    make_haptic_interface,
+)
 from hapticore.haptic.mock import MockHapticInterface
 from hapticore.haptic.mouse_bridge import MouseBridge
 
@@ -38,7 +42,7 @@ class TestMakeHapticInterface:
             with make_haptic_interface(cfg, zmq_cfg) as iface:
                 assert isinstance(iface, HapticClient)
                 assert isinstance(iface, HapticInterface)
-                assert iface._connected  # noqa: SLF001
+                assert iface._connected
 
     def test_dhd_backend_passes_nested_params_through(self) -> None:
         cfg = HapticConfig(
@@ -48,8 +52,8 @@ class TestMakeHapticInterface:
         with patch("hapticore.haptic._haptic_server_alive", return_value=True):
             with make_haptic_interface(cfg, ZMQConfig()) as iface:
                 assert isinstance(iface, HapticClient)
-                assert iface._heartbeat_interval_s == 0.1  # noqa: SLF001
-                assert iface._command_timeout_ms == 500    # noqa: SLF001
+                assert iface._heartbeat_interval_s == 0.1
+                assert iface._command_timeout_ms == 500
 
     def test_dhd_backend_uses_zmq_addresses(self) -> None:
         cfg = HapticConfig(backend="dhd")
@@ -60,8 +64,8 @@ class TestMakeHapticInterface:
         with patch("hapticore.haptic._haptic_server_alive", return_value=True):
             with make_haptic_interface(cfg, zmq_cfg) as iface:
                 assert isinstance(iface, HapticClient)
-                assert iface._state_address == "ipc:///tmp/test_state"       # noqa: SLF001
-                assert iface._command_address == "ipc:///tmp/test_cmd"       # noqa: SLF001
+                assert iface._state_address == "ipc:///tmp/test_state"
+                assert iface._command_address == "ipc:///tmp/test_cmd"
 
     def test_dhd_backend_with_external_context_does_not_own_it(self) -> None:
         cfg = HapticConfig(backend="dhd")
@@ -70,8 +74,8 @@ class TestMakeHapticInterface:
             with patch("hapticore.haptic._haptic_server_alive", return_value=True):
                 with make_haptic_interface(cfg, ZMQConfig(), context=ctx) as iface:
                     assert isinstance(iface, HapticClient)
-                    assert not iface._own_context  # noqa: SLF001
-                    assert iface._context is ctx   # noqa: SLF001
+                    assert not iface._own_context
+                    assert iface._context is ctx
         finally:
             ctx.term()
 
@@ -80,10 +84,10 @@ class TestMakeHapticInterface:
         with patch("hapticore.haptic._haptic_server_alive", return_value=True):
             with make_haptic_interface(cfg, ZMQConfig()) as iface:
                 assert isinstance(iface, HapticClient)
-                assert iface._own_context  # noqa: SLF001
+                assert iface._own_context
 
     def test_dhd_backend_starts_mouse_bridge_when_queue_provided(self) -> None:
-        """dhd backend with mouse_input=True and mouse_queue → MouseBridge instantiated and started."""
+        """dhd + mouse_input=True + mouse_queue → MouseBridge instantiated and started."""
         cfg = HapticConfig(backend="dhd", dhd=DhdConfig(mouse_input=True))
         zmq_cfg = ZMQConfig()
         queue: multiprocessing.queues.Queue[tuple[float, float]] = (
@@ -131,7 +135,7 @@ class TestMakeHapticInterface:
                 pass
 
     def test_dhd_backend_no_bridge_when_mouse_input_false_and_no_queue(self) -> None:
-        """dhd backend with mouse_input=False (default) and no queue → MouseBridge is NOT instantiated."""
+        """dhd + mouse_input=False (default), no queue → MouseBridge NOT instantiated."""
         cfg = HapticConfig(backend="dhd", dhd=DhdConfig())
         zmq_cfg = ZMQConfig()
 
@@ -159,10 +163,8 @@ class TestHapticServerProbe:
 
         def _publish() -> None:
             while not stop_event.is_set():
-                try:
+                with contextlib.suppress(zmq.Again):
                     pub.send_multipart([TOPIC_STATE, b"x"], zmq.NOBLOCK)
-                except zmq.Again:
-                    pass
                 time.sleep(0.02)
 
         t = threading.Thread(target=_publish, daemon=True)
@@ -215,7 +217,7 @@ class TestMakeHapticInterfaceDhdLifecycle:
         ):
             with make_haptic_interface(cfg, zmq_cfg) as haptic:
                 assert isinstance(haptic, HapticClient)
-                assert haptic._connected  # noqa: SLF001
+                assert haptic._connected
             mock_probe.assert_called_once()
             mock_spawn.assert_not_called()
             mock_terminate.assert_not_called()
@@ -302,7 +304,7 @@ class TestSpawnHapticServer:
     @patch("hapticore.haptic.subprocess.Popen")
     def test_spawn_uses_new_session(self, mock_popen: MagicMock) -> None:
         """Spawned server must be in its own session so Ctrl+C doesn't reach it."""
-        from hapticore.haptic import _spawn_haptic_server  # noqa: PLC2701
+        from hapticore.haptic import _spawn_haptic_server
         cfg = DhdConfig(server_binary=Path("/some/existing/path"))
         with patch.object(Path, "exists", return_value=True):
             _spawn_haptic_server(cfg, ZMQConfig())
@@ -313,7 +315,7 @@ class TestSpawnHapticServer:
         """Factory spawns must pass --die-with-parent so the C++ server sets
         PR_SET_PDEATHSIG; this is the hard-crash safety net when Python can't
         run _terminate_server. Manual launches omit the flag intentionally."""
-        from hapticore.haptic import _spawn_haptic_server  # noqa: PLC2701
+        from hapticore.haptic import _spawn_haptic_server
         cfg = DhdConfig(server_binary=Path("/some/existing/path"))
         with patch.object(Path, "exists", return_value=True):
             _spawn_haptic_server(cfg, ZMQConfig())

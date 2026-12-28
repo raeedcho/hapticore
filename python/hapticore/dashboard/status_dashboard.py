@@ -173,7 +173,7 @@ class StatusDashboardProcess(SpawnProcess):
     # Child-process entry point
     # ------------------------------------------------------------------
 
-    def run(self) -> None:  # noqa: PLR0912, PLR0915 — long but intentional (Qt loop)
+    def run(self) -> None:
         """Entry point executed in the child process.
 
         All PyQt6 imports live here.  Creates the QApplication and UI, then
@@ -183,7 +183,7 @@ class StatusDashboardProcess(SpawnProcess):
         start_parent_watchdog(self._shutdown)
         setup_child_logging("status_dashboard", self._log_dir)
 
-        from PyQt6 import QtCore, QtGui, QtWidgets  # noqa: PLC0415
+        from PyQt6 import QtCore, QtGui, QtWidgets
 
         signal.signal(signal.SIGINT, signal.SIG_IGN)
 
@@ -404,7 +404,7 @@ class StatusDashboardProcess(SpawnProcess):
             )
 
         # ---- ZMQ poll callback ---------------------------------------------
-        def poll_zmq() -> None:  # noqa: PLR0912 — event-dispatch fan-out
+        def poll_zmq() -> None:
             nonlocal trial_items
 
             for msg in drain_sub_messages(event_sub):

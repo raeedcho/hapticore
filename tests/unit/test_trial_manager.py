@@ -405,7 +405,7 @@ class TestTrialManagerRequestStop:
         assert tm.get_summary()["stop_type"] == "completed"
 
     def test_summary_completed_despite_late_request_stop_block(self) -> None:
-        """Finite session reports 'completed' even if request_stop(after='block') was called late."""
+        """Finite session reports 'completed' even if request_stop(after='block') came late."""
         tm = self._make_tm(num_blocks=1)  # 2 trials total
         tm.advance()  # trial 0
         tm.log_trial("success")
@@ -416,7 +416,7 @@ class TestTrialManagerRequestStop:
         assert tm.get_summary()["stop_type"] == "completed"
 
     def test_summary_completed_despite_late_request_stop_trial(self) -> None:
-        """Finite session reports 'completed' even if request_stop(after='trial') was called late."""
+        """Finite session reports 'completed' even if request_stop(after='trial') came late."""
         tm = self._make_tm(num_blocks=1)  # 2 trials total
         tm.advance()  # trial 0
         tm.log_trial("success")

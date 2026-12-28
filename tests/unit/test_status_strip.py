@@ -9,9 +9,9 @@ import pytest
 
 pytest.importorskip("PyQt6.QtWidgets", exc_type=ImportError)
 
-from PyQt6.QtWidgets import QApplication  # noqa: E402
+from PyQt6.QtWidgets import QApplication
 
-from hapticore.control.status_strip import StatusStrip  # noqa: E402
+from hapticore.control.status_strip import StatusStrip
 
 
 @pytest.fixture(scope="session")

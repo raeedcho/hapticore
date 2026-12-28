@@ -13,7 +13,6 @@ from __future__ import annotations
 import subprocess
 import time
 from pathlib import Path
-from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -21,10 +20,12 @@ import pytest
 from hapticore.core.config import DhdConfig, HapticConfig, ZMQConfig
 from hapticore.core.messages import Command
 from hapticore.core.messaging import make_ipc_address
-from hapticore.haptic import HapticClient, make_haptic_interface
-from hapticore.haptic import _haptic_server_alive  # noqa: PLC2701 — testing internal probe
-from hapticore.haptic import _spawn_haptic_server  # noqa: PLC2701 — testing internal spawn
-from hapticore.haptic import _wait_for_server_ready  # noqa: PLC2701 — testing internal wait
+from hapticore.haptic import (
+    HapticClient,
+    _spawn_haptic_server,
+    _wait_for_server_ready,
+    make_haptic_interface,
+)
 
 # Locate the haptic_server binary: prefer dev-mock (local dev), fall back to
 # ci preset (used in the test-cross-language CI job).
@@ -83,7 +84,7 @@ class TestHapticServerLifecycle:
         with patch("hapticore.haptic._spawn_haptic_server", side_effect=_recording_spawn):
             with make_haptic_interface(cfg, zmq_cfg) as haptic:
                 assert isinstance(haptic, HapticClient)
-                assert haptic._connected  # noqa: SLF001
+                assert haptic._connected
 
                 # Wait for the slow-joiner window to pass.
                 deadline = time.monotonic() + 3.0
@@ -147,7 +148,7 @@ class TestHapticServerLifecycle:
             # Factory must attach (not spawn) and leave the server running.
             with make_haptic_interface(cfg, zmq_cfg) as haptic:
                 assert isinstance(haptic, HapticClient)
-                assert haptic._connected  # noqa: SLF001
+                assert haptic._connected
 
             # The manually-launched server must still be alive.
             assert manual_proc.poll() is None, (

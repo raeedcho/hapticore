@@ -146,3 +146,17 @@ def test_event_codes_decode_every_state_row(session_dir: Path) -> None:
         assert len(state_rows) > 0
         for code, name in zip(state_rows["event_code"], state_rows["name"], strict=True):
             assert segment.event_codes[int(code)] == name
+
+
+def test_param_specs_match_receipts(session_dir: Path) -> None:
+    session = load_session(session_dir)
+    assert session.data_format_version == 2
+    specs = session.param_specs
+    assert specs is not None
+    assert list(specs) == sorted(specs)
+    assert specs["center_hold_duration"]["unit"] == "s"
+    for segment in session.segments:
+        assert segment.param_specs == specs
+        assert segment.param_specs == {
+            e["name"]: e for e in segment.receipt["param_specs"]
+        }

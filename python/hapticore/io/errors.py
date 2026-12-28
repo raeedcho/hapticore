@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 # Format versions the readers know. Reading any other version is refused.
-SUPPORTED_FORMAT_VERSIONS: tuple[int, ...] = (1,)
+SUPPORTED_FORMAT_VERSIONS: tuple[int, ...] = (1, 2)
 
 
 class UnsupportedFormatError(ValueError):

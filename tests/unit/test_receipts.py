@@ -229,3 +229,38 @@ def test_receipt_permissions_follow_the_umask(tmp_path: Path) -> None:
     receipt_io.write_json_atomic(receipt, {"complete": True})  # replace path too
 
     assert receipt.stat().st_mode & 0o777 == ordinary.stat().st_mode & 0o777
+
+
+def test_receipts_carry_param_specs_matching_task_params(
+    config: ExperimentConfig,
+) -> None:
+    from hapticore.tasks.center_out import CenterOutTask  # noqa: PLC0415
+
+    mgr = SessionManager(config)
+    mgr.start()
+    try:
+        mgr.start_recording()
+        mgr.stop_recording()
+        assert mgr.session_dir is not None
+        session = _load(mgr.session_dir / "session_receipt.json")
+        segment = _load(mgr.session_dir / "seg-001" / "segment_receipt.json")
+    finally:
+        mgr.stop()
+
+    for receipt in (session, segment):
+        specs = receipt["param_specs"]
+        assert [s["name"] for s in specs] == sorted(CenterOutTask.PARAMS)
+        for entry in specs:
+            spec = CenterOutTask.PARAMS[entry["name"]]
+            assert entry == {
+                "name": entry["name"],
+                "type": spec.type.__name__,
+                "unit": spec.unit,
+                "description": spec.description,
+                "min": spec.min,
+                "max": spec.max,
+                "randomizable": spec.randomizable,
+                "editable": spec.editable,
+            }
+        by_name = {s["name"]: s for s in specs}
+        assert by_name["center_hold_duration"]["unit"] == "s"

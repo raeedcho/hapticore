@@ -1268,8 +1268,8 @@ class TestStartupProgress:
         _, make = self._fake_proc_factory(3)
         notices: list[str | None] = []
         mgr = SessionManager(config)
-        mgr._zmq_config = ZMQConfig()  # noqa: SLF001
-        mgr._on_progress = notices.append  # noqa: SLF001
+        mgr._zmq_config = ZMQConfig()
+        mgr._on_progress = notices.append
         with patch(f"hapticore.session.manager.{proc_cls}", side_effect=make), patch.object(
             mgr, "_log_dir", return_value=None,
         ), patch("hapticore.session.manager._WORKSPACE_MIRROR_SUBSCRIPTION_GRACE_S", 0), patch(
@@ -1284,6 +1284,6 @@ class TestStartupProgress:
         mgr = SessionManager(minimal_config)
         mgr.start(on_progress=lambda n: None)
         try:
-            assert mgr._on_progress is None  # noqa: SLF001
+            assert mgr._on_progress is None
         finally:
             mgr.stop()

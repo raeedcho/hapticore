@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import logging
-from unittest.mock import patch
 import os
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -426,10 +426,10 @@ class TestStartupFeedback:
 
         window = ControlCenterWindow()
         event = QCloseEvent()
-        window.session_panel._is_starting = True  # noqa: SLF001
+        window.session_panel._is_starting = True
         window.closeEvent(event)
         assert not event.isAccepted()
-        window.session_panel._is_starting = False  # noqa: SLF001
+        window.session_panel._is_starting = False
         event2 = QCloseEvent()
         window.closeEvent(event2)
         assert event2.isAccepted()
@@ -458,7 +458,7 @@ class TestStartupInputBlocking:
         real_start = SessionManager.start
 
         def spy(self_: SessionManager, **kwargs: object) -> None:
-            seen["during"] = any(isinstance(o, sp._InputBlocker) for o in installed)  # noqa: SLF001
+            seen["during"] = any(isinstance(o, sp._InputBlocker) for o in installed)
             real_start(self_, **kwargs)  # type: ignore[arg-type]
 
         try:
@@ -492,7 +492,7 @@ class TestStartupInputBlocking:
         seen: dict[str, bool] = {}
 
         def boom(self_: SessionManager, **kwargs: object) -> None:
-            seen["during"] = any(isinstance(o, sp._InputBlocker) for o in installed)  # noqa: SLF001
+            seen["during"] = any(isinstance(o, sp._InputBlocker) for o in installed)
             raise RuntimeError("boom")
 
         with patch.object(QApplication, "installEventFilter", install), patch.object(
@@ -538,11 +538,11 @@ class TestStartupInputBlocking:
 
         panel = SessionPanel()
         clicks: list[bool] = []
-        panel._start_trials_btn.clicked.connect(lambda *_: clicks.append(True))  # noqa: SLF001
-        panel._start_trials_btn.setEnabled(True)  # noqa: SLF001
+        panel._start_trials_btn.clicked.connect(lambda *_: clicks.append(True))
+        panel._start_trials_btn.setEnabled(True)
 
         def fake_start(self_: SessionManager, **kwargs: object) -> None:
-            btn = panel._start_trials_btn  # noqa: SLF001
+            btn = panel._start_trials_btn
             pos = QPointF(btn.rect().center())
             for t in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease):
                 QApplication.postEvent(btn, QMouseEvent(
@@ -565,13 +565,13 @@ class TestStartupInputBlocking:
 
         panel = SessionPanel()
         clicks: list[bool] = []
-        panel._start_trials_btn.clicked.connect(lambda *_: clicks.append(True))  # noqa: SLF001
-        panel._start_trials_btn.setEnabled(True)  # noqa: SLF001
+        panel._start_trials_btn.clicked.connect(lambda *_: clicks.append(True))
+        panel._start_trials_btn.setEnabled(True)
 
         def fake_start(self_: SessionManager, **kwargs: object) -> None:
             # Posted last, with no processEvents() afterwards (like input
             # arriving during controller.setup()).
-            btn = panel._start_trials_btn  # noqa: SLF001
+            btn = panel._start_trials_btn
             pos = QPointF(btn.rect().center())
             for t in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease):
                 QApplication.postEvent(btn, QMouseEvent(

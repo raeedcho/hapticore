@@ -220,9 +220,9 @@ class TestStartupNotice:
     ) -> None:
         strip = StatusStrip()
         strip.set_session_status("Starting session…", False)
-        assert strip._session_label.full_text() == "Starting session…"  # noqa: SLF001
+        assert strip._session_label.full_text() == "Starting session…"
         strip.set_startup_notice("Keep hands clear")
-        label = strip._session_label  # noqa: SLF001
+        label = strip._session_label
         assert label.full_text() == "Keep hands clear"
         assert "#FFA500" in label.styleSheet()
         strip.set_startup_notice("")
@@ -236,6 +236,6 @@ class TestStartupNotice:
         strip.set_session(mock_session, mock_controller)
         strip.set_session_status("Session ready", False)
         strip.set_startup_notice("notice")
-        assert strip._session_label.full_text() == "notice"  # noqa: SLF001
+        assert strip._session_label.full_text() == "notice"
         strip.set_startup_notice("")
-        assert strip._session_label.full_text() == "Session ready"  # noqa: SLF001
+        assert strip._session_label.full_text() == "Session ready"

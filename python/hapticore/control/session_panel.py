@@ -41,7 +41,7 @@ _INPUT_EVENT_TYPES = frozenset({
 class _InputBlocker(QObject):
     """Application-wide event filter that discards user input events."""
 
-    def eventFilter(self, a0: QObject | None, a1: QEvent | None) -> bool:  # noqa: N802
+    def eventFilter(self, a0: QObject | None, a1: QEvent | None) -> bool:
         return a1 is not None and a1.type() in _INPUT_EVENT_TYPES
 
 

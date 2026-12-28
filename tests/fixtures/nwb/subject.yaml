@@ -1,0 +1,13 @@
+# Test subject with every DANDI-relevant field set
+subject:
+  subject_id: "monkey_T"
+  species: "Macaca mulatta"
+  sex: "M"
+  date_of_birth: 2015-03-04
+  arrays:
+    - name: "M1"
+      location: "primary motor cortex"
+      hemisphere: "left"
+      device: "Blackrock Utah array, 96 channels"
+      first_channel: 1
+      n_channels: 96

@@ -20,6 +20,7 @@ from hapticore.core.config import (
 )
 from hapticore.data_format import DATA_FORMAT_VERSION
 from hapticore.session import SessionManager, receipt_io
+from hapticore.software import collect_software_info
 
 
 @pytest.fixture
@@ -170,7 +171,7 @@ def test_git_failure_leaves_commit_and_dirty_null(
         raise FileNotFoundError("git")
 
     monkeypatch.setattr(subprocess, "run", fail)
-    software = receipt_io.collect_software_info()
+    software = collect_software_info()
     assert software["git_commit"] is None
     assert software["git_dirty"] is None
     assert software["hapticore_version"]
@@ -183,7 +184,7 @@ def test_git_nonzero_exit_leaves_commit_and_dirty_null(
         raise subprocess.CalledProcessError(128, "git")
 
     monkeypatch.setattr(subprocess, "run", fail)
-    software = receipt_io.collect_software_info()
+    software = collect_software_info()
     assert software["git_commit"] is None
     assert software["git_dirty"] is None
 

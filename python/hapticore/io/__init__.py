@@ -1,7 +1,7 @@
 """Read Hapticore session directories.
 
 Layers, each depending only on earlier ones (ADR-025): table and receipt
-readers, then ``Segment`` and ``Session``. Nothing here imports rig-only
+readers, then ``Segment`` and ``Session``, then the NWB export. Nothing here imports rig-only
 modules (PyQt6, sounddevice, PsychoPy, zmq), and nothing writes into a
 session directory. Needs the ``io`` extra (pandas).
 """
@@ -42,6 +42,17 @@ def load_segment(path: str | Path) -> Segment:
     return Segment(path)
 
 
+def export_nwb(session_dir: str | Path, out_path: str | Path, *, overwrite: bool = False) -> Path:
+    """Export the session at ``session_dir`` to one NWB file at ``out_path``.
+
+    pynwb loads on first use, so reading sessions stays light. See
+    ``hapticore.io.nwb.export_nwb``.
+    """
+    from hapticore.io.nwb import export_nwb as _export_nwb
+
+    return _export_nwb(session_dir, out_path, overwrite=overwrite)
+
+
 __all__ = [
     "SUPPORTED_FORMAT_VERSIONS",
     "FormatMismatchError",
@@ -50,6 +61,7 @@ __all__ = [
     "Session",
     "TruncatedStreamWarning",
     "UnsupportedFormatError",
+    "export_nwb",
     "load_segment",
     "load_session",
     "read_audio",

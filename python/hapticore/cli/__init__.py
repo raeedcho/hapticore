@@ -139,6 +139,18 @@ def _graph_task(args: argparse.Namespace) -> None:
         sys.exit(1)
 
 
+def _export_nwb(args: argparse.Namespace) -> None:
+    """Export a session directory to an NWB file."""
+    from hapticore.io.nwb import export_nwb
+
+    try:
+        out = export_nwb(args.session_dir, args.out_path, overwrite=args.overwrite)
+    except FileExistsError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
+    print(f"Wrote {out}")
+
+
 def _gui(args: argparse.Namespace) -> None:
     """Launch the Hapticore Control Center GUI."""
     from hapticore.control.app import run_control_center
@@ -202,6 +214,18 @@ def main() -> None:
         help="Output file path (default: <ClassName>.png)",
     )
     graph_parser.set_defaults(func=_graph_task)
+
+    # export-nwb subcommand
+    export_parser = subparsers.add_parser(
+        "export-nwb",
+        help="Export a recorded session directory to one NWB file",
+    )
+    export_parser.add_argument("session_dir", help="Session directory (ses-YYYYMMDD_NNN)")
+    export_parser.add_argument("out_path", help="NWB file to write (outside the session directory)")
+    export_parser.add_argument(
+        "--overwrite", action="store_true", help="Replace OUT_PATH if it exists",
+    )
+    export_parser.set_defaults(func=_export_nwb)
 
     # gui subcommand
     gui_parser = subparsers.add_parser(

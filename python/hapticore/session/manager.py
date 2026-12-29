@@ -48,9 +48,9 @@ from hapticore.recording.ripple_process import RippleProcess
 from hapticore.session.receipt_io import (
     clock_pair,
     clock_pair_json,
-    collect_software_info,
     write_json_atomic,
 )
+from hapticore.software import collect_software_info
 from hapticore.sync import make_sync_interface
 from hapticore.tasks.base import ParamSpec
 from hapticore.tasks.trial_manager import TrialManager

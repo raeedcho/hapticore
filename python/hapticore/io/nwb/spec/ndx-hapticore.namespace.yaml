@@ -1,0 +1,9 @@
+namespaces:
+- author: Hapticore developers
+  contact: https://github.com/raeedcho/hapticore
+  doc: 'Hapticore session metadata: receipts and the software that wrote them'
+  name: ndx-hapticore
+  schema:
+  - namespace: core
+  - source: ndx-hapticore.extensions.yaml
+  version: 0.1.0

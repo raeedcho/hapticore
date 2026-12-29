@@ -52,6 +52,8 @@ pygraphviz = ">=1.11"
 
 [feature.dev.pypi-dependencies]
 types-PyYAML = ">=6.0"
+pynwb = ">=4.0"
+nwbinspector = "*"
 
 [environments]
 default = { features = ["dev"], solve-group = "default" }
@@ -67,6 +69,7 @@ test-integration = "pytest tests/integration/ -v"
 test-hardware = "pytest tests/hardware/ -m hardware -v"
 test-interactive = "pytest tests/hardware/ -m interactive -v -s"
 test-display = "pytest tests/display/ -m display -v"
+generate-ndx-hapticore = { cmd = "python -m hapticore.io.nwb.spec_builder", description = "Regenerate the ndx-hapticore spec YAML" }
 test = { depends-on = ["test-unit", "test-integration"] }
 
 # C++ haptic server

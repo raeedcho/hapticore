@@ -1,0 +1,4 @@
+# Layered over an experiment config: the fields NWB needs from it
+experimenter:
+  - "Doe, Jane"
+description: "Test description of the session."

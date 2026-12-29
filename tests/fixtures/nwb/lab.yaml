@@ -1,0 +1,4 @@
+# Test lab with complete DANDI metadata
+lab:
+  institution: "Test University"
+  lab: "Test Lab"

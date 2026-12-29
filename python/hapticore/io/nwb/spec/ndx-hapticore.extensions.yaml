@@ -1,0 +1,28 @@
+groups:
+- neurodata_type_def: HapticoreMetadata
+  neurodata_type_inc: LabMetaData
+  name: hapticore
+  doc: The receipts Hapticore wrote with a session, as JSON text, with the 
+    versions of the data format and of the exporter.
+  attributes:
+  - name: data_format_version
+    dtype: int
+    doc: Version of the on-disk session format that was exported.
+  - name: exporter_version
+    dtype: text
+    doc: Version of Hapticore that wrote this file.
+  - name: exporter_commit
+    dtype: text
+    doc: Git commit of the exporter; empty when it was unavailable.
+  datasets:
+  - name: session_receipt
+    dtype: text
+    doc: The session receipt (session_receipt.json), as JSON text.
+  - name: segment_receipts
+    dtype: text
+    dims:
+    - segment
+    shape:
+    - null
+    doc: The segment receipts (segment_receipt.json), as JSON text, one per 
+      segment, in segment order.

@@ -137,7 +137,7 @@ def quiet_export(session: Path, out: Path) -> Path:
 
 def seg1_samples() -> list[dict[str, Any]]:
     # Preview from 101.0 to 102.99, a swap sample whose time precedes the new command
-    # (103.0), then the cup field.
+    # (103.0), then the cup field. The first preview sample precedes its command too.
     out = [preview(101.0 + 0.01 * i, i) for i in range(200)]
     out.append(cup(102.995, 200))
     out += [cup(103.0 + 0.01 * i, 201 + i) for i in range(100)]
@@ -158,7 +158,7 @@ def seg2_samples() -> list[dict[str, Any]]:
 def session_dir(tmp_path: Path) -> Path:
     return make_session(tmp_path, [
         ("seg-001", 100.5, 110.0, seg1_samples(),
-         [command(101.0, PREVIEW), command(103.0, CUP)]),
+         [command(101.005, PREVIEW), command(103.0, CUP)]),
         ("seg-002", 111.0, 120.0, seg2_samples(), [command(112.0, LIMIT)]),
     ])
 
@@ -304,9 +304,15 @@ def test_twin_children_are_indexed(tmp_path: Path) -> None:
         )
 
 
-def test_stateful_field_before_any_command_keeps_positional_names(tmp_path: Path) -> None:
+def test_stateful_field_long_before_first_command_keeps_positional_names(
+    tmp_path: Path,
+) -> None:
+    # The cup state fits the command, but comes seconds before it was logged: a field set
+    # before recording, not a swap.
     samples = [cup(101.0 + 0.01 * i, i) for i in range(10)]
-    session = make_session(tmp_path, [("seg-001", 100.5, 110.0, samples, [])])
+    session = make_session(
+        tmp_path, [("seg-001", 100.5, 120.0, samples, [command(110.0, CUP)])],
+    )
     out = tmp_path / "p.nwb"
     with pytest.warns(HapticExportWarning, match="positional") as record:
         export_nwb(session, out)
@@ -314,9 +320,71 @@ def test_stateful_field_before_any_command_keeps_positional_names(tmp_path: Path
     with NWBHDF5IO(str(out), "r") as io:
         nwb = io.read()
         assert set(nwb.processing["haptic_fields"].data_interfaces) == {"composite"}
-        container = nwb.processing["haptic_fields"]["composite"]
-        assert "children.1.phi" in container.time_series
-        assert "active_fields" not in nwb.intervals
+        assert "children.1.phi" in nwb.processing["haptic_fields"]["composite"].time_series
+        frame = nwb.intervals["active_fields"].to_dataframe()
+        assert frame["field_type"].tolist() == ["composite"]
+        assert frame["spec"].tolist() == [""]
+
+
+def test_stateful_field_before_any_command_has_an_ungoverned_row(tmp_path: Path) -> None:
+    samples = [cup(101.0 + 0.01 * i, i) for i in range(10)]
+    samples += [
+        sample(102.0 + 0.01 * i, 10 + i, "workspace_limit", {"in_bounds": True})
+        for i in range(10)
+    ]
+    session = make_session(tmp_path, [("seg-001", 100.5, 110.0, samples, [])])
+    out = tmp_path / "p.nwb"
+    with pytest.warns(HapticExportWarning, match="positional"):
+        export_nwb(session, out)
+    with NWBHDF5IO(str(out), "r") as io:
+        frame = io.read().intervals["active_fields"].to_dataframe()
+        assert frame["field_type"].tolist() == ["composite", "workspace_limit"]
+        assert frame["spec"].tolist() == ["", ""]
+        assert frame["start_time"].tolist() == pytest.approx([1.0, 2.0], abs=1e-3)
+        assert frame["stop_time"].tolist() == pytest.approx([2.0, 2.09], abs=1e-3)
+
+
+def test_swap_sample_before_the_first_command_is_governed_by_it(tmp_path: Path) -> None:
+    # Five cup samples precede the command's log time, by less than the command timeout.
+    samples = [cup(101.0 + 0.01 * i, i) for i in range(10)]
+    session = make_session(
+        tmp_path, [("seg-001", 100.5, 110.0, samples, [command(101.05, CUP)])],
+    )
+    out = tmp_path / "s.nwb"
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        export_nwb(session, out)
+    with NWBHDF5IO(str(out), "r") as io:
+        nwb = io.read()
+        assert set(nwb.processing["haptic_fields"].data_interfaces) == {"cart_pendulum"}
+        assert len(nwb.processing["haptic_fields"]["cart_pendulum"]["phi"].data) == 10
+        frame = nwb.intervals["active_fields"].to_dataframe()
+        assert [json.loads(x) for x in frame["spec"]] == [CUP]
+
+
+def test_command_timeout_comes_from_the_config_snapshot(tmp_path: Path) -> None:
+    # 0.5 s is within the default timeout, but not within a 100 ms one.
+    samples = [cup(101.0 + 0.01 * i, i) for i in range(10)]
+    session = make_session(
+        tmp_path, [("seg-001", 100.5, 110.0, samples, [command(101.5, CUP)])],
+    )
+    receipt = session / "session_receipt.json"
+    data = json.loads(receipt.read_text())
+    data["config_snapshot"] = {**CONFIG, "haptic": {"dhd": {"command_timeout_ms": 100}}}
+    receipt.write_text(json.dumps(data))
+    with pytest.warns(HapticExportWarning, match="positional"):
+        export_nwb(session, tmp_path / "t.nwb")
+
+
+def test_non_numeric_field_state_warns_once(tmp_path: Path) -> None:
+    samples = [
+        sample(101.0 + 0.01 * i, i, "workspace_limit", {"in_bounds": True, "mode": "soft"})
+        for i in range(5)
+    ]
+    session = make_session(tmp_path, [("seg-001", 100.5, 110.0, samples, [command(100.9, LIMIT)])])
+    with pytest.warns(HapticExportWarning, match="mode") as record:
+        export_nwb(session, tmp_path / "n.nwb")
+    assert sum("neither numbers" in str(w.message) for w in record) == 1
 
 
 def test_physics_field_is_skipped_with_one_warning(tmp_path: Path) -> None:

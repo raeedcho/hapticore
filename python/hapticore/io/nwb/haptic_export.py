@@ -75,7 +75,8 @@ class _Container:
 class _Period:
     start: float
     stop: float
-    spec: dict[str, Any]
+    field_type: str
+    spec: dict[str, Any] | None  # None when no command governs the period
 
 
 class _Names:
@@ -130,8 +131,14 @@ def _stamp(array: npt.NDArray[Any]) -> H5DataIO:
 class HapticExporter:
     """Collects every segment's haptic stream, then writes it into an ``NWBFile``."""
 
-    def __init__(self, t0: float, commands: list[tuple[float, dict[str, Any]]]) -> None:
+    def __init__(
+        self, t0: float, commands: list[tuple[float, dict[str, Any]]],
+        command_timeout_s: float,
+    ) -> None:
         self.t0 = t0
+        # A successful command's reply arrives within this long, and the server swaps the
+        # field before it replies, so a swap sample precedes its logged command by at most it.
+        self.command_timeout_s = command_timeout_s
         ordered = sorted(commands, key=lambda item: item[0])
         self.commands = [
             _Command(t, spec, json.dumps(spec, sort_keys=True)) for t, spec in ordered
@@ -146,6 +153,7 @@ class HapticExporter:
         self._segments = 0
         self._warned_unnamed = False
         self._warned_physics = False
+        self._warned_skipped = False
         self._warned_variables: set[tuple[str, str]] = set()
 
     # ------------------------------------------------------------ collecting
@@ -171,9 +179,13 @@ class HapticExporter:
             c for c in frame.columns
             if c.startswith(_PREFIX) and str(frame[c].dtype) in ("boolean", "float64")
         ]
+        self._warn_skipped([
+            c for c in frame.columns
+            if c.startswith(_PREFIX) and frame[c].dtype == object and frame[c].notna().any()
+        ])
         active = frame["active_field"].astype(str).to_numpy()
         governing = self._govern(frame, columns, active, times)
-        self._collect_periods(times, governing)
+        self._collect_periods(times, active, governing)
         self._collect_state(index, frame, columns, active, times, governing)
 
     def _check_clock(self, segment: Segment, span: SegmentTimes, times: FloatArray) -> None:
@@ -186,6 +198,15 @@ class HapticExporter:
                 f"({span.start:.3f} to {span.stop if span.stop is not None else 'open'} s); "
                 "the server's clock may not match the host's",
                 HapticClockWarning, stacklevel=4,
+            )
+
+    def _warn_skipped(self, skipped: list[str]) -> None:
+        if skipped and not self._warned_skipped:
+            self._warned_skipped = True
+            warnings.warn(
+                f"Field-state columns that are neither numbers nor booleans are not exported "
+                f"(first seen: {skipped[0]!r}); the raw haptic.msgpack keeps them",
+                HapticExportWarning, stacklevel=4,
             )
 
     def _spec_names(self, command: _Command) -> _Names:
@@ -229,7 +250,15 @@ class HapticExporter:
         fits_now = np.zeros(n, dtype=np.bool_)
         fits_now[has] = fit[signature[has], candidate[has]]
         following = candidate + 1
-        can_follow = has & ~fits_now & (following < n_commands)
+        # The next command may claim a sample only when it was logged within the command
+        # timeout after it; an earlier sample that fits (a stateful field set before
+        # recording) stays ungoverned.
+        in_time = np.zeros(n, dtype=np.bool_)
+        exists = following < n_commands
+        in_time[exists] = (
+            self.command_times[following[exists]] - times[exists] <= self.command_timeout_s
+        )
+        can_follow = ~fits_now & exists & in_time
         fits_next = np.zeros(n, dtype=np.bool_)
         fits_next[can_follow] = fit[signature[can_follow], following[can_follow]]
         result = np.full(n, -1, dtype=np.intp)
@@ -237,16 +266,26 @@ class HapticExporter:
         result[fits_next] = following[fits_next]
         return result
 
-    def _collect_periods(self, times: FloatArray, governing: npt.NDArray[np.intp]) -> None:
+    def _collect_periods(
+        self, times: FloatArray, active: npt.NDArray[Any], governing: npt.NDArray[np.intp],
+    ) -> None:
+        """One period per run of samples with the same governing command.
+
+        Ungoverned samples are split by active field instead, as they have no command.
+        """
         n = len(times)
-        starts = np.concatenate([[0], np.flatnonzero(np.diff(governing)) + 1])
+        codes, kinds = _factorize(active)
+        run = np.where(governing >= 0, governing, -1 - codes)
+        starts = np.concatenate([[0], np.flatnonzero(np.diff(run)) + 1])
         for j, start in enumerate(starts):
             command = int(governing[start])
-            if command < 0:
-                continue
             stop = times[starts[j + 1]] if j + 1 < len(starts) else times[n - 1]
-            self.periods.append(_Period(float(times[start]), float(stop),
-                                        self.commands[command].spec))
+            spec: dict[str, Any] | None = None
+            field_type = kinds[codes[start]]
+            if command >= 0:
+                spec = self.commands[command].spec
+                field_type = str(spec.get("type", ""))
+            self.periods.append(_Period(float(times[start]), float(stop), field_type, spec))
 
     def _collect_state(
         self, segment: int, frame: Any, columns: list[str], active: npt.NDArray[Any],
@@ -425,8 +464,8 @@ class HapticExporter:
         for period in self.periods:
             table.add_interval(
                 start_time=period.start, stop_time=period.stop,
-                field_type=str(period.spec.get("type", "")),
-                spec=json.dumps(period.spec, separators=(",", ":")),
+                field_type=period.field_type,
+                spec="" if period.spec is None else json.dumps(period.spec, separators=(",", ":")),
             )
         table["start_time"].fields["description"] = descriptions.ACTIVE_FIELDS_START_TIME
         table["stop_time"].fields["description"] = descriptions.ACTIVE_FIELDS_STOP_TIME

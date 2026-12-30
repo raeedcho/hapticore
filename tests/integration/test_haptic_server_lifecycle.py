@@ -323,6 +323,7 @@ class TestHapticStreamRoundTrip:
     @staticmethod
     def _check_nwb_export(tmp_path: Path) -> None:
         """The same stream, wrapped in a minimal session, exports with named field state."""
+        import json
         import warnings
 
         import msgpack
@@ -339,14 +340,14 @@ class TestHapticStreamRoundTrip:
         samples = list(unpacker)
         first = samples[0]["timestamp"]
         last = samples[-1]["timestamp"]
-        # The server swapped the field before it replied, so the command is logged at the
-        # first composite sample at the earliest.
+        # The server swapped the field before it replied, so the command is logged a little
+        # after the first composite sample.
         swapped = next(s["timestamp"] for s in samples if s["active_field"] == "composite")
         spec = {"type": "composite", "params": {"fields": [CHANNEL, CART]}}
         (tmp_path / "export").mkdir()
         session = make_session(
             tmp_path / "export",
-            [("seg-001", first - 0.5, last + 0.5, raw, [command(swapped, spec)])],
+            [("seg-001", first - 0.5, last + 0.5, raw, [command(swapped + 0.002, spec)])],
             t0=first - 1.0,
         )
         out = tmp_path / "out.nwb"
@@ -362,7 +363,13 @@ class TestHapticStreamRoundTrip:
             assert cart["spilled"].data.dtype == "uint8"
             composite = [s for s in samples if s["active_field"] == "composite"]
             assert len(cart["phi"].data) == len(composite)
-            assert nwb.intervals["active_fields"]["field_type"][:].tolist() == ["composite"]
+            # Samples before the swap belong to no command: one row, with an empty spec.
+            before = [s["active_field"] for s in samples if s["timestamp"] < swapped]
+            assert before == [] or set(before) == {"null"}
+            periods = nwb.intervals["active_fields"].to_dataframe()
+            assert periods["field_type"].tolist() == (["null"] if before else []) + ["composite"]
+            assert periods["spec"].tolist()[-1] == json.dumps(spec, separators=(",", ":"))
+            assert all(text == "" for text in periods["spec"].tolist()[:-1])
         serious = [
             m for m in inspect_nwbfile(nwbfile_path=str(out))
             if m.importance.value >= Importance.BEST_PRACTICE_VIOLATION.value

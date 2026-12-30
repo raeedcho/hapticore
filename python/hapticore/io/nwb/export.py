@@ -137,7 +137,10 @@ def _build(session: Session) -> NWBFile:
         for _, row in segment.fields.iterrows()
         if bool(row["success"]) and isinstance(row["field"], dict)
     ]
-    haptic = HapticExporter(t0, commands)
+    dhd = (config.get("haptic") or {}).get("dhd") or {}
+    haptic = HapticExporter(
+        t0, commands, command_timeout_s=float(dhd.get("command_timeout_ms", 1000)) / 1000.0,
+    )
 
     for segment in segments:
         seg_start, seg_stop = _segment_span(segment, t0)

@@ -214,11 +214,18 @@ HAPTIC_FIELDS_MODULE_DESCRIPTION = (
 ACTIVE_FIELDS_DESCRIPTION = (
     "Periods during which one force-field command governed the haptic server, one per "
     "row. A period starts at its first haptic sample and stops at the next period's first "
-    "sample, or at its segment's last sample."
+    "sample, or at its segment's last sample. A run of samples that no command governs (a "
+    "field set before recording) gets one row per active field, with an empty spec."
 )
 ACTIVE_FIELDS_COLUMNS: dict[str, str] = {
-    "field_type": "Type of the force field of the governing command, such as composite.",
-    "spec": "The governing command's full force-field specification, as JSON text.",
+    "field_type": (
+        "Type of the force field of the governing command, such as composite; the active "
+        "field's name when no command governs the period."
+    ),
+    "spec": (
+        "The governing command's full force-field specification, as JSON text; empty when "
+        "no command governs the period."
+    ),
 }
 ACTIVE_FIELDS_START_TIME = (
     "First haptic sample governed by the command, in host seconds from the session start."

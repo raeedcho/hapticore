@@ -26,6 +26,7 @@ from pynwb.event import EventsTable
 from pynwb.file import Subject
 
 from hapticore.io.nwb import descriptions
+from hapticore.io.nwb.haptic_export import HapticExporter, SegmentTimes
 from hapticore.io.nwb.spec_builder import NAMESPACE, NAMESPACE_FILE, SPEC_DIR
 from hapticore.io.session import Segment, Session
 from hapticore.software import collect_software_info
@@ -130,8 +131,18 @@ def _build(session: Session) -> NWBFile:
     trial_rows: list[dict[str, Any]] = []
     epoch_rows: list[dict[str, Any]] = []
 
+    commands = [
+        (float(row["timestamp_s"]) - t0, dict(row["field"]))
+        for segment in segments
+        for _, row in segment.fields.iterrows()
+        if bool(row["success"]) and isinstance(row["field"], dict)
+    ]
+    haptic = HapticExporter(t0, commands)
+
     for segment in segments:
         seg_start, seg_stop = _segment_span(segment, t0)
+        has_stop = _clock(segment.receipt, "stop") is not None
+        haptic.add_segment(segment, SegmentTimes(seg_start, seg_stop if has_stop else None))
         epoch_rows.append(_epoch_row(segment, seg_start, seg_stop))
         trial_rows.extend(_trials(segment, t0, seg_start, seg_stop))
         _collect_events(segment, t0, events)
@@ -151,6 +162,7 @@ def _build(session: Session) -> NWBFile:
     _add_epochs(nwbfile, epoch_rows)
     for name, rows in events.items():
         _add_events_table(nwbfile, name, rows, session)
+    haptic.write(nwbfile)
     return nwbfile
 
 

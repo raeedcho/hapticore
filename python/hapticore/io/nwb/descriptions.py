@@ -177,3 +177,84 @@ EPOCHS_COLUMNS: dict[str, str] = {
 }
 
 TRIALS_DESCRIPTION = "Trials that logged an outcome, one per row of trials.tsv."
+
+# ---------------------------------------------------------------- haptic stream
+
+HAND_POSITION_DESCRIPTION = (
+    "Position of the haptic device's handle (the hand), columns x, y, z, in meters. One "
+    "sample per HapticState the server published, stamped by the server and counted in "
+    "host seconds from the session start; segments are joined end to end."
+)
+HAND_REFERENCE_FRAME = (
+    "Lab frame, as the haptic server publishes it: +X rightward, +Y upward, +Z toward the "
+    "operator, with the origin where the device puts it."
+)
+_LAB_AXES = (
+    "+X rightward, +Y upward, +Z toward the operator (lab frame, as the server publishes it)"
+)
+HAND_VELOCITY_DESCRIPTION = (
+    f"Velocity of the haptic device's handle, columns x, y, z, in m/s, with axes {_LAB_AXES}."
+)
+COMMANDED_FORCE_DESCRIPTION = (
+    "Force the active force field commanded, columns x, y, z, in newtons, before the "
+    f"device's gravity compensation, with axes {_LAB_AXES}. It is not the force the device "
+    "applied."
+)
+HAPTIC_SEQUENCE_DESCRIPTION = (
+    "Sequence number of each haptic state sample, counted by the server; a gap means "
+    "dropped samples."
+)
+BEHAVIOR_MODULE_DESCRIPTION = "Behavioral data: the hand's kinematics and the commanded force."
+HAPTIC_FIELDS_MODULE_DESCRIPTION = (
+    "State of the force fields on the haptic server, one container per field type, one "
+    "series per state variable. Each type's series share one timestamps dataset covering "
+    "the samples where that type was active."
+)
+
+ACTIVE_FIELDS_DESCRIPTION = (
+    "Periods during which one force-field command governed the haptic server, one per "
+    "row. A period starts at its first haptic sample and stops at the next period's first "
+    "sample, or at its segment's last sample."
+)
+ACTIVE_FIELDS_COLUMNS: dict[str, str] = {
+    "field_type": "Type of the force field of the governing command, such as composite.",
+    "spec": "The governing command's full force-field specification, as JSON text.",
+}
+ACTIVE_FIELDS_START_TIME = (
+    "First haptic sample governed by the command, in host seconds from the session start."
+)
+ACTIVE_FIELDS_STOP_TIME = (
+    "First sample of the next period, or the segment's last sample, in host seconds from "
+    "the session start."
+)
+
+UNKNOWN_UNIT = "unknown"
+NO_UNIT = "n.a."
+GENERIC_VARIABLE_DESCRIPTION = (
+    "State variable '{variable}' of the '{field_type}' force field, as the haptic server "
+    "published it. Its meaning and unit are not recorded in descriptions.py."
+)
+
+# Force-field state variables by field type: variable -> (unit, description). Variables are
+# the keys of the C++ ``pack_state()``, nested keys joined with underscores. A type with an
+# empty entry has no state; a type without an entry (composite, physics) fits any keys.
+FIELD_VARIABLES: dict[str, dict[str, tuple[str, str]]] = {
+    "null": {},
+    "channel": {},
+    "constant": {},
+    "spring_damper": {},
+    "cart_pendulum": {
+        "phi": ("rad", "Pendulum angle, 0 when it hangs straight down."),
+        "phi_dot": ("rad/s", "Angular velocity of the pendulum."),
+        "cup_x": ("m", "Position of the simulated cup (cart) along X."),
+        "ball_x": ("m", "Position of the ball along X."),
+        "ball_y": ("m", "Height of the ball above its lowest point."),
+        "coupling_stretch": (
+            "m", "How far the device leads the simulated cup along X (device minus cup).",
+        ),
+        "spilled": (NO_UNIT, "1 once the ball has spilled out of the cup, else 0."),
+    },
+    "workspace_limit": {
+        "in_bounds": (NO_UNIT, "1 while the hand is inside the workspace limits, else 0."),
+    },
+}

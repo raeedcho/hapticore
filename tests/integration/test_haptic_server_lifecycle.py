@@ -317,3 +317,62 @@ class TestHapticStreamRoundTrip:
         assert df["field_state.children.1.spilled"].dtype == "boolean"
         # The stateless channel child adds no column.
         assert not any(c.startswith("field_state.children.0") for c in df.columns)
+
+        self._check_nwb_export(tmp_path)
+
+    @staticmethod
+    def _check_nwb_export(tmp_path: Path) -> None:
+        """The same stream, wrapped in a minimal session, exports with named field state."""
+        import json
+        import warnings
+
+        import msgpack
+        from nwbinspector import Importance, inspect_nwbfile
+        from pynwb import NWBHDF5IO
+
+        from hapticore.io import export_nwb
+        from hapticore.io.nwb import descriptions
+        from tests.unit.test_nwb_haptic_export import CART, CHANNEL, command, make_session
+
+        raw = (tmp_path / "behavior" / "s_haptic.msgpack").read_bytes()
+        unpacker = msgpack.Unpacker(raw=False)
+        unpacker.feed(raw)
+        samples = list(unpacker)
+        first = samples[0]["timestamp"]
+        last = samples[-1]["timestamp"]
+        # The server swapped the field before it replied, so the command is logged a little
+        # after the first composite sample.
+        swapped = next(s["timestamp"] for s in samples if s["active_field"] == "composite")
+        spec = {"type": "composite", "params": {"fields": [CHANNEL, CART]}}
+        (tmp_path / "export").mkdir()
+        session = make_session(
+            tmp_path / "export",
+            [("seg-001", first - 0.5, last + 0.5, raw, [command(swapped + 0.002, spec)])],
+            t0=first - 1.0,
+        )
+        out = tmp_path / "out.nwb"
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            export_nwb(session, out)
+        with NWBHDF5IO(str(out), "r") as io:
+            nwb = io.read()
+            cart = nwb.processing["haptic_fields"]["cart_pendulum"]
+            for variable, (unit, text) in descriptions.FIELD_VARIABLES["cart_pendulum"].items():
+                assert cart[variable].unit == unit, variable
+                assert cart[variable].description == text, variable
+            assert cart["spilled"].data.dtype == "uint8"
+            composite = [s for s in samples if s["active_field"] == "composite"]
+            assert len(cart["phi"].data) == len(composite)
+            # Samples before the swap belong to no command: one row, with an empty spec.
+            before = [s["active_field"] for s in samples if s["timestamp"] < swapped]
+            assert before == [] or set(before) == {"null"}
+            periods = nwb.intervals["active_fields"].to_dataframe()
+            assert periods["field_type"].tolist() == (["null"] if before else []) + ["composite"]
+            assert periods["spec"].tolist()[-1] == json.dumps(spec, separators=(",", ":"))
+            assert all(text == "" for text in periods["spec"].tolist()[:-1])
+        serious = [
+            m for m in inspect_nwbfile(nwbfile_path=str(out))
+            if m.importance.value >= Importance.BEST_PRACTICE_VIOLATION.value
+            and m.check_function_name != "check_table_values_for_dict"
+        ]
+        assert serious == []
